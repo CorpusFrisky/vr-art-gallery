@@ -209,6 +209,7 @@ function makeNoise(seed) {
 export function buildCave(scene, { doorZ = 0, paintingCount = 5, hideable = (o) => o, obstacles = [] } = {}) {
   const { RX, RY, RZ, CY, TR, TCY, TUNNEL } = CAVE;
   const floorS = Math.sqrt(1 - (CY / RY) ** 2);
+  const headS = Math.sqrt(1 - ((1.9 - CY) / RY) ** 2);
   const zEntry = doorZ + TUNNEL;                // where the tunnel meets the cave at floor level
   const cx = 0, cz = zEntry + RZ * floorS;      // cave center
   const tunnelEnd = zEntry + 1.5;               // the tunnel pokes a little way into the cave
@@ -253,7 +254,7 @@ export function buildCave(scene, { doorZ = 0, paintingCount = 5, hideable = (o) 
       let k = 1;
       for (const c of clearings) k = Math.min(k, smooth(c.r0, c.r1, Math.hypot(x - c.p.x, y - c.p.y, z - c.p.z)));
       if (z < cz - RZ * 0.5) k = Math.min(k, smooth(TR + 0.3, TR + 1.6, Math.hypot(x - cx, y - TCY)));
-      const disp = (0.4 + 0.4 * noise(x, y, z)) * k; // inward only
+      const disp = Math.min(0.9, Math.max(0, 0.4 + 0.4 * noise(x, y, z))) * k; // inward only, capped
       x -= d.x * disp; y -= d.y * disp; z -= d.z * disp;
       if (y < 0) y = 0; // flat floor
       tri.push(x, y, z);
@@ -365,8 +366,9 @@ export function buildCave(scene, { doorZ = 0, paintingCount = 5, hideable = (o) 
   return {
     anchors,
     walkable: [
-      { type: 'rect', minX: -0.85, maxX: 0.85, minZ: doorZ - 0.9, maxZ: tunnelEnd + 0.3 },
-      { type: 'ellipse', cx, cz, a: RX * floorS - 1.1, b: RZ * floorS - 1.1 },
+      { type: 'rect', minX: -0.85, maxX: 0.85, minZ: doorZ - 0.9, maxZ: zEntry + 2.6 }, // tunnel, overlapping the cave floor
+      // Measured at head height (the dome leans in as it rises), clear of the bulgiest rock
+      { type: 'ellipse', cx, cz, a: RX * headS - 1.5, b: RZ * headS - 1.5 },
     ],
     // Paintings on the rock: dim in the firelight, with ragged pigment edges
     paintingMaterial: (texture) => torchlit({ map: texture, rockMap: rock, painting: true, veil: 0.6 }),

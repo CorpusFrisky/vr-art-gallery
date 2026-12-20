@@ -959,6 +959,53 @@ function addHeldPlacard(piece, art, outerW, outerH, wallPlacard) {
   Object.assign(piece.userData, { wallPlacard, heldPlacard, extra: gap + pw });
 }
 
+// "Turn on the flashlight" button that floats under the label of a held cave painting.
+function flashButtonTexture(on) {
+  const [c, ctx] = makeCanvas(1024, 200);
+  ctx.fillStyle = on ? '#f6e7c4' : '#2a211a';
+  ctx.strokeStyle = '#c9a25a';
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  ctx.roundRect(6, 6, 1012, 188, 94);
+  ctx.fill();
+  ctx.stroke();
+  // a little flashlight, with a beam when it's on
+  ctx.save();
+  ctx.translate(110, 100);
+  ctx.rotate(-0.35);
+  if (on) {
+    const g = ctx.createLinearGradient(20, 0, 120, 0);
+    g.addColorStop(0, 'rgba(255,214,110,0.9)');
+    g.addColorStop(1, 'rgba(255,214,110,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.moveTo(22, -14); ctx.lineTo(120, -52); ctx.lineTo(120, 52); ctx.lineTo(22, 14); ctx.fill();
+  }
+  ctx.fillStyle = on ? '#2a211a' : '#e8d8b8';
+  ctx.fillRect(-60, -13, 62, 26);
+  ctx.beginPath(); ctx.moveTo(0, -13); ctx.lineTo(24, -22); ctx.lineTo(24, 22); ctx.lineTo(0, 13); ctx.fill();
+  ctx.restore();
+  ctx.fillStyle = on ? '#2a211a' : '#f3e6cc';
+  ctx.font = '600 64px system-ui, -apple-system, sans-serif';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(on ? 'Turn off the flashlight' : 'Turn on the flashlight', 200, 102);
+  return canvasTexture(c);
+}
+let flashTextures = null;
+function addFlashlightButton(piece, outerW, outerH) {
+  flashTextures ||= { off: flashButtonTexture(false), on: flashButtonTexture(true) };
+  const { heldPlacard } = piece.userData;
+  const pw = heldPlacard.geometry.parameters.width, ph = heldPlacard.geometry.parameters.height;
+  const bh = pw * (200 / 1024);
+  const button = new THREE.Mesh(
+    new THREE.PlaneGeometry(pw, bh),
+    new THREE.MeshBasicMaterial({ map: flashTextures.off, transparent: true, opacity: 0, toneMapped: false })
+  );
+  button.position.set(heldPlacard.position.x, outerH / 2 - ph - 0.1 - bh / 2, 0.07);
+  button.visible = false;
+  piece.add(button);
+  piece.userData.flashButton = button;
+}
+
 // A painting on the cave rock: no frame or label, dim in the torchlight until you pick it up,
 // when it lifts off the rock at full brightness.
 const CAVE_ART_H = 2.3, CAVE_ART_W = 3.6;
@@ -970,18 +1017,20 @@ function hangCavePainting(art, { texture, aspect }, anchor, paintingMaterial) {
   if (w > CAVE_ART_W) { w = CAVE_ART_W; h = w / aspect; }
   const piece = new THREE.Group();
   group.add(piece);
-  const onRock = paintingMaterial(texture);
-  const lifted = new THREE.MeshBasicMaterial({ map: texture, toneMapped: false });
-  const canvasMesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), onRock);
+  const torchlit = paintingMaterial(texture); // lit only by the cave's torches, wherever it is
+  const flashlit = new THREE.MeshBasicMaterial({ map: texture, toneMapped: false });
+  const canvasMesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), torchlit);
   piece.add(canvasMesh);
   piece.userData = {
     art, image: texture.image, state: 'wall', size: { w, h },
     homeParent: group, homePos: piece.position.clone(), homeQuat: piece.quaternion.clone(),
-    onLift: (up) => { canvasMesh.material = up ? lifted : onRock; },
+    looks: { mesh: canvasMesh, dim: torchlit, bright: flashlit }, flashlight: false,
+    drawOnTop: true, // the rock can't step aside like the gallery's tables, so draw over it when held
   };
   canvasMesh.userData = { art, piece };
   paintings.push(canvasMesh);
   addHeldPlacard(piece, art, w, h, new THREE.Object3D()); // no label on the rock
+  addFlashlightButton(piece, w, h);
   scene.add(hideable(group));
   boundsOf(group);
 }
@@ -1090,6 +1139,7 @@ controls.addEventListener('unlock', () => {
 const keys = {};
 window.addEventListener('keydown', (e) => { keys[e.code] = true; });
 window.addEventListener('keyup', (e) => { keys[e.code] = false; });
+window.addEventListener('keydown', (e) => { if (e.code === 'KeyF' && held && !viewerOpen) toggleFlashlight(); });
 
 // ---------- Touch controls ----------
 let touchWalk = 0;
@@ -1142,6 +1192,7 @@ for (let i = 0; i < 2; i++) {
     tmpMatrix.identity().extractRotation(controller.matrixWorld);
     grabRay.ray.origin.setFromMatrixPosition(controller.matrixWorld);
     grabRay.ray.direction.set(0, 0, -1).applyMatrix4(tmpMatrix);
+    if (hitsFlashButton(grabRay)) { toggleFlashlight(); return; } // the other hand works the flashlight
     const piece = pieceAt(grabRay);
     if (piece) { grab(piece, controller); return; }
     controller.userData.aiming = true;
@@ -1234,14 +1285,38 @@ focusShell.frustumCulled = false;
 camera.add(focusShell);
 
 function liftIntoFocus(piece, lifted) {
+  const u = piece.userData, onTop = lifted && (HELD_ON_TOP || u.drawOnTop);
   piece.traverse((m) => {
-    if (!m.isMesh || m === piece.userData.heldPlacard) return;
-    m.renderOrder = lifted ? 999 : 0;
-    m.material.transparent = lifted; // moves it into the pass drawn after the shell
-    m.material.depthTest = !(lifted && HELD_ON_TOP);
+    if (!m.isMesh) return;
+    const mat = m.material;
+    mat.userData.baseTransparent ??= mat.transparent;
+    m.renderOrder = !lifted ? 0 : m === u.heldPlacard || m === u.flashButton ? 1000 : 999;
+    mat.transparent = lifted || mat.userData.baseTransparent; // lifted: drawn after the dimming shell
+    mat.depthTest = !onTop;
   });
-  piece.userData.heldPlacard.renderOrder = lifted ? 999 : 0;
-  piece.userData.heldPlacard.material.depthTest = !(lifted && HELD_ON_TOP);
+}
+
+// Cave paintings: torchlit (dim, flickering) unless the flashlight is on while you hold it.
+function applyLook(piece) {
+  const u = piece.userData;
+  if (u.looks) {
+    const bright = u.state === 'held' && u.flashlight;
+    u.looks.mesh.material = bright ? u.looks.bright : u.looks.dim;
+    u.heldPlacard.material.color.setHex(bright ? 0xffffff : 0x5a4838); // the label is in the dark too
+    u.flashButton.material.map = u.flashlight ? flashTextures.on : flashTextures.off;
+  }
+  liftIntoFocus(piece, u.state !== 'wall');
+}
+
+function toggleFlashlight(piece = held) {
+  if (!piece?.userData.looks) return;
+  piece.userData.flashlight = !piece.userData.flashlight;
+  applyLook(piece);
+}
+// Did this ray hit the held piece's flashlight button?
+function hitsFlashButton(ray) {
+  const b = held?.userData.flashButton;
+  return !!b && b.visible && ray.intersectObject(b, false).length > 0;
 }
 const floating = new Set(); // pieces off the wall (held or drifting home)
 let held = null;            // the piece currently held
@@ -1260,10 +1335,11 @@ function grab(piece, controller = null) {
     scene.attach(piece); // keep its world pose, leave the wall
     u.wallPlacard.visible = false; // the label comes along, enlarged
     u.heldPlacard.visible = true;
-    u.onLift?.(true);
-    liftIntoFocus(piece, true);
+    if (u.flashButton) u.flashButton.visible = true;
+    u.flashlight = false; // cave paintings start out torchlit
   }
   u.state = 'held';
+  applyLook(piece);
   u.controller = controller;
   // Desktop/phone: it floats to a fixed spot in front of where you were looking,
   // and stays there, so you can look away (and click elsewhere to put it back).
@@ -1281,6 +1357,7 @@ function release(piece = held) {
   piece.userData.state = 'returning';
   piece.userData.controller = null;
   if (held === piece) held = null;
+  applyLook(piece); // back to torchlight on the way home
   document.body.classList.remove('holding');
 }
 
@@ -1359,6 +1436,7 @@ function updateFloating(dt, time) {
     piece.scale.setScalar(THREE.MathUtils.lerp(piece.scale.x, scale, k));
     const pm = u.heldPlacard.material;
     pm.opacity = THREE.MathUtils.lerp(pm.opacity, u.state === 'held' ? 1 : 0, Math.min(1, k * 1.5));
+    if (u.flashButton) u.flashButton.material.opacity = pm.opacity;
     if (u.state === 'returning' && piece.position.distanceTo(tPos) < 0.004 && piece.quaternion.angleTo(tQuat) < 0.004) {
       u.homeParent.attach(piece); // back on the wall, exactly where it was
       piece.position.copy(u.homePos);
@@ -1366,10 +1444,10 @@ function updateFloating(dt, time) {
       piece.scale.setScalar(1);
       u.heldPlacard.visible = false;
       u.heldPlacard.material.opacity = 0;
+      if (u.flashButton) u.flashButton.visible = false;
       u.wallPlacard.visible = true;
-      liftIntoFocus(piece, false);
-      u.onLift?.(false);
       u.state = 'wall';
+      applyLook(piece);
       floating.delete(piece);
     }
   }
@@ -1382,7 +1460,12 @@ document.addEventListener('mousedown', (e) => {
   if (e.button !== 0) return;
   grabRay.setFromCamera(new THREE.Vector2(0, 0), camera);
   const piece = pieceAt(grabRay);
-  if (held) { if (piece === held) openViewer(held); else release(); return; }
+  if (held) {
+    if (hitsFlashButton(grabRay)) toggleFlashlight();
+    else if (piece === held) openViewer(held);
+    else release();
+    return;
+  }
   if (piece) tryGrab(piece);
 });
 document.addEventListener('contextmenu', (e) => { if (controls.isLocked || held) e.preventDefault(); });
@@ -1404,7 +1487,12 @@ renderer.domElement.addEventListener('touchend', (e) => {
   const ndc = new THREE.Vector2((t.clientX / window.innerWidth) * 2 - 1, -(t.clientY / window.innerHeight) * 2 + 1);
   grabRay.setFromCamera(ndc, camera);
   const piece = pieceAt(grabRay);
-  if (held) { if (piece === held) openViewer(held); else release(); return; }
+  if (held) {
+    if (hitsFlashButton(grabRay)) toggleFlashlight();
+    else if (piece === held) openViewer(held);
+    else release();
+    return;
+  }
   if (piece) tryGrab(piece);
 });
 
@@ -1547,7 +1635,7 @@ function updateHUD() {
   raycaster.setFromCamera(center, camera);
   const hit = raycaster.intersectObjects(paintings, false)[0];
   const art = held ? null : hit?.object.userData.art || null; // while holding, the floating label shows it
-  crosshair.classList.toggle('can-grab', held ? hit?.object.userData.piece === held : !!hit);
+  crosshair.classList.toggle('can-grab', held ? hit?.object.userData.piece === held || hitsFlashButton(raycaster) : !!hit);
   if (art === shownArt) return;
   shownArt = art;
   if (art) {
