@@ -1641,6 +1641,7 @@ function resumePointer() {
 }
 document.getElementById('viewer-back').addEventListener('click', closeViewer);
 document.getElementById('viewer-about-toggle').addEventListener('click', () => {
+  if (zs > 1.01) { resetZoom(); viewer.classList.add('show-about'); return; } // zoomed: bring the panel back
   viewer.classList.toggle('show-about');
   applyZoom();
 });
@@ -1661,13 +1662,24 @@ const zoomPointers = new Map();
 let pinch = null, dragFrom = null, lastTap = 0;
 
 function applyZoom() {
-  // Keep the image covering what it can: no panning past its edges.
-  const w = viewerImg.offsetWidth * zs, h = viewerImg.offsetHeight * zs;
-  const mx = Math.max(0, (w - window.innerWidth) / 2 + 16), my = Math.max(0, (h - window.innerHeight) / 2 + 16);
-  ztx = THREE.MathUtils.clamp(ztx, -mx, mx);
-  zty = THREE.MathUtils.clamp(zty, -my, my);
+  // Panning limits come from where the image actually sits (it isn't always centered in the
+  // window, e.g. beside the About panel), so every edge can be brought to the screen edge.
+  // While zoomed, the whole window is the viewing area (the About panel fades away).
+  const m = 16, W = window.innerWidth, H = window.innerHeight;
+  const bw = viewerImg.offsetWidth, bh = viewerImg.offsetHeight;
+  const cx = viewerImg.offsetLeft + bw / 2, cy = viewerImg.offsetTop + bh / 2; // unzoomed center
+  const w = bw * zs, h = bh * zs;
+  const span = (c, size, view) => { // allowed translations along one axis
+    const a = m + size / 2 - c, b = view - m - size / 2 - c;
+    return [Math.min(a, b), Math.max(a, b)];
+  };
+  if (zs > 1.001) {
+    const [x0, x1] = span(cx, w, W), [y0, y1] = span(cy, h, H);
+    ztx = THREE.MathUtils.clamp(ztx, x0, x1);
+    zty = THREE.MathUtils.clamp(zty, y0, y1);
+  } else { ztx = 0; zty = 0; }
   viewerImg.style.transform = `translate(${ztx}px, ${zty}px) scale(${zs})`;
-  viewer.classList.toggle('zoomed', zs > 1.01);
+  viewer.classList.toggle('zoomed', zs > 1.01); // fades the About panel while zoomed
 }
 function resetZoom() { zs = 1; ztx = 0; zty = 0; applyZoom(); }
 
