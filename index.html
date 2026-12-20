@@ -45,13 +45,26 @@
     #toast.show { opacity: 1; transform: translate(-50%, 0); }
 
     /* Full-screen still view of a piece */
-    #viewer { position: fixed; inset: 0; z-index: 30; background: #0d0c0b; display: grid; place-items: center; }
+    #viewer { position: fixed; inset: 0; z-index: 30; background: #0d0c0b; display: grid; place-items: center;
+      overflow: hidden; touch-action: none; cursor: zoom-in; }
+    #viewer.zoomed { cursor: grab; }
+    #viewer.dragging { cursor: grabbing; }
     #viewer[hidden] { display: none; }
     #viewer img { max-width: calc(100vw - 32px); max-height: calc(100vh - 120px); object-fit: contain;
-      box-shadow: 0 12px 48px rgba(0,0,0,0.6); }
-    #viewer-back { position: absolute; top: 14px; left: 14px; font: inherit; font-size: 15px; padding: 10px 18px;
-      border-radius: 999px; border: 1px solid rgba(255,255,255,0.3); background: rgba(255,255,255,0.08);
-      color: #f4efe6; cursor: pointer; }
+      box-shadow: 0 12px 48px rgba(0,0,0,0.6); transform-origin: center center; will-change: transform;
+      user-select: none; -webkit-user-drag: none; pointer-events: none; }
+    #viewer-zoom { position: absolute; right: 14px; bottom: 14px; display: flex; gap: 6px; z-index: 1; }
+    #viewer-zoom button, #viewer-back { font: inherit; border-radius: 999px; border: 1px solid rgba(255,255,255,0.3);
+      background: rgba(20,18,16,0.7); color: #f4efe6; cursor: pointer; }
+    #viewer-zoom button { min-width: 44px; height: 40px; font-size: 18px; padding: 0 12px; }
+    #viewer-zoom button:hover { background: rgba(255,255,255,0.16); }
+    #viewer-zoom .fit { font-size: 14px; }
+    #viewer-help { position: absolute; top: 18px; right: 16px; color: #b3aa9c; font-size: 12px; z-index: 1;
+      background: rgba(13,12,11,0.7); padding: 5px 10px; border-radius: 999px; }
+    #viewer-caption { z-index: 1; }
+    #viewer-caption span { background: rgba(13,12,11,0.7); padding: 5px 12px; border-radius: 999px; }
+    @media (max-width: 600px) { #viewer-help { display: none; } }
+    #viewer-back { position: absolute; top: 14px; left: 14px; font-size: 15px; padding: 10px 18px; z-index: 1; }
     #viewer-back:hover { background: rgba(255,255,255,0.16); }
     #viewer-caption { position: absolute; bottom: 18px; left: 16px; right: 16px; text-align: center;
       color: #cfc7ba; font-family: Georgia, serif; font-size: 16px; }
@@ -103,8 +116,14 @@
   <div id="toast" role="status" aria-live="polite"></div>
   <div id="viewer" hidden>
     <button id="viewer-back">← Back</button>
-    <img id="viewer-img" alt="" />
+    <div id="viewer-help">Scroll or pinch to zoom · drag to move · double-click to zoom in/out</div>
+    <img id="viewer-img" alt="" draggable="false" />
     <div id="viewer-caption"></div>
+    <div id="viewer-zoom">
+      <button id="zoom-out" aria-label="Zoom out">−</button>
+      <button id="zoom-in" aria-label="Zoom in">+</button>
+      <button id="zoom-fit" class="fit" aria-label="Fit to screen">Fit</button>
+    </div>
   </div>
   <div id="info"><h2 id="info-title"></h2><div class="year" id="info-year"></div><p id="info-desc"></p></div>
   <div id="touch-controls">

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { VRButton } from 'three/addons/webxr/VRButton.js';
 import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js';
 import { XRControllerModelFactory } from 'three/addons/webxr/XRControllerModelFactory.js';
+import { OBB } from 'three/addons/math/OBB.js';
 import {
   STYLE, scaleStyle, rng, pick, makeCanvas, densify, polyPath, archPoints, circlePoints, makeWarp, paintGlass, bleedMask,
 } from './glass.js';
@@ -63,6 +64,8 @@ camera.position.set(0, EYE, 0);
 rig.add(camera);
 
 const paintings = [];  // meshes we raycast against for the info HUD
+const hideables = [];  // objects that vanish if a held piece would clip through them
+const hideable = (obj) => { hideables.push(obj); return obj; };
 const obstacles = [];  // tables etc. you can't walk through (x/z boxes)
 let bounds = { minX: 0, maxX: 0, minZ: 0, maxZ: 0 };
 let room = { zMin: 0, zMax: 0 };
@@ -485,7 +488,7 @@ function buildTower(length, cz) {
   );
   beam.position.copy(from).add(to).multiplyScalar(0.5);
   beam.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), from.clone().sub(to).normalize());
-  scene.add(beam);
+  scene.add(hideable(beam));
   const pool = new THREE.Mesh(
     new THREE.CircleGeometry(TOWER_R * 1.1, 48),
     new THREE.MeshBasicMaterial({ map: softDiscTexture(), transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false })
@@ -686,7 +689,7 @@ function addWindow(spec, base, rotationY, side) {
   mesh.position.set(base.x, (spec.y0 + spec.y1) / 2, base.z);
   mesh.rotation.y = rotationY;
   mesh.translateZ(0.015);
-  scene.add(mesh);
+  scene.add(hideable(mesh));
   if (!side) return;
 
   // Cast this window's glass onto the floor, once per sun shining through this wall.
@@ -708,7 +711,7 @@ function addWindow(spec, base, rotationY, side) {
       }));
     }
     scene.add(new THREE.Mesh(patchGeometry(floorPts, uvs), design.patchMats.get(sun)));
-    scene.add(new THREE.Mesh(shaftGeometry(corners, floorPts, new THREE.Color(sun.color)), shaftMat));
+    scene.add(hideable(new THREE.Mesh(shaftGeometry(corners, floorPts, new THREE.Color(sun.color)), shaftMat)));
   }
 }
 
@@ -752,7 +755,7 @@ function addTable(x, z, i) {
     m.position.z = (r() - 0.5) * 3.0;
     g.add(m);
   }
-  scene.add(g);
+  scene.add(hideable(g));
   obstacles.push({ minX: x - 0.75, maxX: x + 0.75, minZ: z - 1.7, maxZ: z + 1.7 });
 }
 
@@ -826,7 +829,7 @@ function buildRoom(length) {
       for (const dz of [-1.52, 1.52]) { // pilasters framing the wide window
         const p = new THREE.Mesh(new THREE.BoxGeometry(0.14, ROOM_H - TIER_Y, 0.3), stoneMat);
         p.position.set(x - side * 0.07, (ROOM_H + TIER_Y) / 2, zc + dz);
-        scene.add(p);
+        scene.add(hideable(p));
       }
     }
   }
@@ -839,7 +842,7 @@ function buildRoom(length) {
     new THREE.MeshBasicMaterial({ map: roseWindowArt(31337), transparent: true, alphaTest: 0.02, toneMapped: false })
   );
   rose.position.set(0, 5.95, zMin + 0.015);
-  scene.add(rose);
+  scene.add(hideable(rose));
 
   // Entrance wall
   for (const x of [-4.4, -1.8, 1.8, 4.4]) addWindow(LOWER, new THREE.Vector3(x, 0, zMax), Math.PI, 0);
@@ -909,7 +912,8 @@ function hangArtwork(art, { texture, aspect }, position, rotationY, { hero = fal
   piece.add(heldPlacard);
   Object.assign(piece.userData, { wallPlacard: placard, heldPlacard, extra: gap + pw });
 
-  scene.add(group);
+  scene.add(hideable(group));
+  boundsOf(group); // measure it now, while the piece is still on the wall
 }
 
 // ---------- Build gallery ----------
@@ -939,7 +943,7 @@ async function buildGallery() {
   ], { width: 2048, height: 230, bg: '#efe6d4' });
   const titleMesh = new THREE.Mesh(new THREE.PlaneGeometry(4.2, 0.47), new THREE.MeshBasicMaterial({ map: titleTex }));
   titleMesh.position.set(0, 4.3, zMin + 0.02);
-  scene.add(titleMesh);
+  scene.add(hideable(titleMesh));
 
   const placements = [];
   placements.push({ art: hero, pos: new THREE.Vector3(0, 0, zMin + 0.01), rot: 0, hero: true });
@@ -1326,9 +1330,12 @@ function openViewer(piece) {
   const { art, image } = piece.userData;
   viewerImg.src = art.file ? encodeURI(art.file) : image.toDataURL(); // original file, full resolution
   viewerImg.alt = art.title || 'Artwork';
-  viewerCaption.textContent = [art.title, art.year].filter(Boolean).join(' · ');
+  viewerCaption.replaceChildren(Object.assign(document.createElement('span'), {
+    textContent: [art.title, art.year].filter(Boolean).join(' · '),
+  }));
   viewerOpen = true;
   viewer.hidden = false;
+  resetZoom();
   if (controls.isLocked) controls.unlock(); // free the mouse so Back can be clicked
 }
 
@@ -1346,8 +1353,91 @@ function closeViewer() {
 }
 document.getElementById('viewer-back').addEventListener('click', closeViewer);
 window.addEventListener('keydown', (e) => {
-  if (viewerOpen && (e.key === 'Escape' || e.key === 'Backspace')) { e.preventDefault(); closeViewer(); }
+  if (!viewerOpen) return;
+  if (e.key === 'Escape' || e.key === 'Backspace') { e.preventDefault(); closeViewer(); }
+  else if (e.key === '+' || e.key === '=') zoomBy(1.5);
+  else if (e.key === '-' || e.key === '_') zoomBy(1 / 1.5);
+  else if (e.key === '0') resetZoom();
 });
+
+// Zoom & pan inside the full-screen view
+const MAX_ZOOM = 8;
+let zs = 1, ztx = 0, zty = 0; // scale and pan (screen px)
+const zoomPointers = new Map();
+let pinch = null, dragFrom = null, lastTap = 0;
+
+function applyZoom() {
+  // Keep the image covering what it can: no panning past its edges.
+  const w = viewerImg.offsetWidth * zs, h = viewerImg.offsetHeight * zs;
+  const mx = Math.max(0, (w - window.innerWidth) / 2 + 16), my = Math.max(0, (h - window.innerHeight) / 2 + 16);
+  ztx = THREE.MathUtils.clamp(ztx, -mx, mx);
+  zty = THREE.MathUtils.clamp(zty, -my, my);
+  viewerImg.style.transform = `translate(${ztx}px, ${zty}px) scale(${zs})`;
+  viewer.classList.toggle('zoomed', zs > 1.01);
+}
+function resetZoom() { zs = 1; ztx = 0; zty = 0; applyZoom(); }
+
+// Zoom by `factor`, keeping the image point under (px, py) fixed on screen.
+function zoomBy(factor, px = window.innerWidth / 2, py = window.innerHeight / 2) {
+  const next = THREE.MathUtils.clamp(zs * factor, 1, MAX_ZOOM);
+  const r = viewerImg.getBoundingClientRect();
+  const cx = r.left + r.width / 2 - ztx, cy = r.top + r.height / 2 - zty; // unzoomed center
+  const qx = (px - cx - ztx) / zs, qy = (py - cy - zty) / zs;            // image point under cursor
+  zs = next;
+  ztx = px - cx - qx * zs;
+  zty = py - cy - qy * zs;
+  if (zs <= 1.001) { ztx = 0; zty = 0; }
+  applyZoom();
+}
+
+viewer.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  zoomBy(Math.exp(-e.deltaY * 0.0015), e.clientX, e.clientY);
+}, { passive: false });
+
+viewer.addEventListener('pointerdown', (e) => {
+  if (e.target.closest('button')) return;
+  zoomPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  viewer.setPointerCapture(e.pointerId);
+  if (zoomPointers.size === 2) {
+    const [a, b] = [...zoomPointers.values()];
+    pinch = { dist: Math.hypot(a.x - b.x, a.y - b.y) };
+    dragFrom = null;
+  } else {
+    dragFrom = { x: e.clientX, y: e.clientY };
+    // double-click / double-tap: zoom in on that spot, or back out
+    const now = performance.now();
+    if (now - lastTap < 300) { if (zs > 1.01) resetZoom(); else zoomBy(2.5, e.clientX, e.clientY); lastTap = 0; }
+    else lastTap = now;
+  }
+});
+viewer.addEventListener('pointermove', (e) => {
+  if (!zoomPointers.has(e.pointerId)) return;
+  zoomPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pinch && zoomPointers.size === 2) {
+    const [a, b] = [...zoomPointers.values()];
+    const dist = Math.hypot(a.x - b.x, a.y - b.y);
+    zoomBy(dist / pinch.dist, (a.x + b.x) / 2, (a.y + b.y) / 2);
+    pinch.dist = dist;
+  } else if (dragFrom && zs > 1.01) {
+    ztx += e.clientX - dragFrom.x;
+    zty += e.clientY - dragFrom.y;
+    dragFrom = { x: e.clientX, y: e.clientY };
+    viewer.classList.add('dragging');
+    applyZoom();
+  }
+});
+const endPointer = (e) => {
+  zoomPointers.delete(e.pointerId);
+  if (zoomPointers.size < 2) pinch = null;
+  if (!zoomPointers.size) { dragFrom = null; viewer.classList.remove('dragging'); }
+};
+viewer.addEventListener('pointerup', endPointer);
+viewer.addEventListener('pointercancel', endPointer);
+document.getElementById('zoom-in').addEventListener('click', () => zoomBy(1.5));
+document.getElementById('zoom-out').addEventListener('click', () => zoomBy(1 / 1.5));
+document.getElementById('zoom-fit').addEventListener('click', resetZoom);
+window.addEventListener('resize', () => { if (viewerOpen) applyZoom(); });
 
 // ---------- Info HUD ----------
 const info = document.getElementById('info');
@@ -1374,6 +1464,36 @@ function updateHUD() {
     infoDesc.textContent = art.description || '';
   }
   info.classList.toggle('show', !!art);
+}
+
+// ---------- Get out of the way ----------
+// Anything a floating piece (or its label) would clip through disappears until it's clear.
+const hiddenNow = new Set();
+const pieceBox = new OBB(), rotM4 = new THREE.Matrix4(), boxCenter = new THREE.Vector3();
+let clipFrame = 0;
+
+function boundsOf(obj) { // static objects: measured once
+  if (!obj.userData.obb) {
+    obj.updateMatrixWorld(true);
+    obj.userData.obb = new OBB().fromBox3(new THREE.Box3().setFromObject(obj));
+  }
+  return obj.userData.obb;
+}
+
+function updateClipping() {
+  if (++clipFrame % 3) return;
+  const clipping = new Set();
+  for (const piece of floating) {
+    const u = piece.userData, sc = piece.scale.x;
+    // A slab around the picture + label pair
+    boxCenter.set(u.extra / 2, 0, 0.05).applyMatrix4(piece.matrixWorld);
+    pieceBox.center.copy(boxCenter);
+    pieceBox.halfSize.set(((u.size.w + u.extra) / 2) * sc + 0.05, (u.size.h / 2) * sc + 0.05, 0.15);
+    pieceBox.rotation.setFromMatrix4(rotM4.makeRotationFromQuaternion(piece.quaternion));
+    for (const o of hideables) if (pieceBox.intersectsOBB(boundsOf(o))) clipping.add(o);
+  }
+  for (const o of hiddenNow) if (!clipping.has(o)) { o.visible = true; hiddenNow.delete(o); }
+  for (const o of clipping) { o.visible = false; hiddenNow.add(o); }
 }
 
 // ---------- Loop ----------
@@ -1407,6 +1527,7 @@ renderer.setAnimationLoop(() => {
     updateHUD();
   }
   updateFloating(dt, clock.elapsedTime);
+  updateClipping();
   renderer.render(scene, camera);
 });
 
