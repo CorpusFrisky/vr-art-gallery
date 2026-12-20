@@ -123,7 +123,8 @@
           "year": "2025",
           "description": "Made on the project’s first full day, the afternoon we built the Early Diffusion era, our pass for the soft, undercooked look of 2021 and 2022. The question was how few steps the model could take and still arrive at an icon. Ten was the answer. The face settled first. The hand never quite did. The halo is ringed with dark squares that read as letters from far away.",
           "medium": "Stable Diffusion 1.5 → Hyperspeed Early Diffusion pass",
-          "specs": "512×512 · 10 inference steps · tessellation, gold void, color bleeding, glimmer"
+          "specs": "512×512 · 10 inference steps · tessellation, gold void, color bleeding, glimmer",
+          "featured": true
         },
         {
           "file": "art/byzantine/byzantine_fp32_1.png",
@@ -131,7 +132,8 @@
           "year": "2025",
           "description": "Made minutes after a bug. At 768 pixels, the half-precision math on our laptop turned every image into a brown cloud. We switched to full precision, and this was the first picture to come back whole. The gold is flat and warm. The book is a mosaic of its own, tiles inside tiles. The hand holding it is small and pale, an afterthought.",
           "medium": "Stable Diffusion 1.5 → Hyperspeed Early Diffusion pass",
-          "specs": "768×768 · fp32 · the first image after the fp16 fix"
+          "specs": "768×768 · fp32 · the first image after the fp16 fix",
+          "featured": true
         },
         {
           "file": "art/byzantine/pantocrator_enhanced.png",
@@ -155,7 +157,8 @@
           "year": "2025",
           "description": "From the round of single-effect tests. We paired the two that worked best together: faces surfacing in the gold, kept low at 0.3, and wrong fingers, pushed to 0.8. The blessing hand has more fingers than it should, and each one is carefully drawn. The gold behind the head is busy with shapes that never quite become faces.",
           "medium": "Stable Diffusion 1.5 → Hyperspeed Early Diffusion pass",
-          "specs": "512×512 · seed 2024 · background hallucination 0.3 · finger ambiguity 0.8"
+          "specs": "512×512 · seed 2024 · background hallucination 0.3 · finger ambiguity 0.8",
+          "featured": true
         },
         {
           "file": "art/byzantine/byzantine_earlygan_768.png",
@@ -163,7 +166,8 @@
           "year": "2025",
           "description": "An early test at 768 pixels: a blue field, a gold ring, a cross in a medallion and tiled corners. Two hours later we fed it back in as a template, because the model couldn’t hold a centered, symmetric design on its own. It hangs across from what it became.",
           "medium": "Stable Diffusion 1.5 → Hyperspeed Early Diffusion pass",
-          "specs": "768×768 · later the template for img2img"
+          "specs": "768×768 · later the template for img2img",
+          "featured": true
         },
         {
           "file": "art/byzantine/mandala_img2img_s075_ef10_at10.png",

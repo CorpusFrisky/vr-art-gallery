@@ -133,7 +133,8 @@ const torch = {
   ambient: { value: new THREE.Color(0x050403) },
   doorGlow: { value: new THREE.Color(0xfff0d8).multiplyScalar(0.55) }, // gallery light spilling in
   doorZ: { value: 0 },
-  exitZ: { value: 1e6 }, // the far tunnel's end (where the next room's light spills in)
+  exitPoint: { value: new V3(1e6, 0, 0) }, // the exit tunnel's end (the next room's light spills in from there)
+  exitDir: { value: new V3(1, 0, 0) },
 };
 
 const VERT = /* glsl */ `
@@ -150,11 +151,11 @@ const FRAG = /* glsl */ `
   #define MAX_TORCHES ${MAX_TORCHES}
   uniform sampler2D map; uniform sampler2D rockMap; uniform vec2 uvScale; uniform vec3 tint; uniform float veil;
   uniform vec3 torchPos[MAX_TORCHES]; uniform vec3 torchColor[MAX_TORCHES]; uniform float torchPower[MAX_TORCHES];
-  uniform int torchCount; uniform vec3 ambient; uniform vec3 doorGlow; uniform float doorZ; uniform float exitZ;
+  uniform int torchCount; uniform vec3 ambient; uniform vec3 doorGlow; uniform float doorZ; uniform vec3 exitPoint; uniform vec3 exitDir;
   varying vec2 vUv; varying vec3 vWorld; varying vec3 vNormal;
   void main() {
     vec3 n = normalize(vNormal) * (gl_FrontFacing ? 1.0 : -1.0);
-    vec3 light = ambient + doorGlow * exp(-max(vWorld.z - doorZ, 0.0) / 2.2) + doorGlow * exp(-max(exitZ - vWorld.z, 0.0) / 2.2);
+    vec3 light = ambient + doorGlow * exp(-max(vWorld.z - doorZ, 0.0) / 2.2) + doorGlow * exp(-max(dot(exitPoint - vWorld, exitDir), 0.0) / 2.2);
     for (int i = 0; i < MAX_TORCHES; i++) {
       if (i >= torchCount) break;
       vec3 L = torchPos[i] - vWorld;
@@ -218,11 +219,12 @@ export function buildCave(scene, { doorZ = 0, exitLength = 0, paintingCount = 5,
   const cx = 0, cz = zEntry + RZ * floorS;      // cave center
   const tunnelEnd = zEntry + 1.5;               // the tunnel pokes a little way into the cave
   const hasExit = exitLength > 0;
-  const zFar = cz + RZ * floorS;                 // far side of the cave at floor level
-  const exitZ = zFar + exitLength;               // where the exit tunnel ends (the next room's doorway)
-  const exitStart = zFar - 1.5;
+  // The exit leaves through the cave's north side (toward +x)
+  const xFar = cx + RX * floorS;                 // north wall of the cave at floor level
+  const exitX = xFar + exitLength;               // where the exit tunnel ends (the next room's doorway)
+  const exitStart = xFar - 1.5;
   torch.doorZ.value = doorZ;
-  torch.exitZ.value = hasExit ? exitZ : 1e6;
+  torch.exitPoint.value.set(hasExit ? exitX : 1e6, 0, cz);
   const rock = rockTexture();
   const noise = makeNoise(7);
 
@@ -235,18 +237,25 @@ export function buildCave(scene, { doorZ = 0, exitLength = 0, paintingCount = 5,
   };
   const GAP = 0.62; // radians kept clear on each side of a tunnel mouth
   const count = Math.max(1, paintingCount);
-  // Arcs of wall to hang paintings on: all around but the entrance, or (with an exit) the two side walls
-  const arcs = hasExit
-    ? [{ from: GAP, to: Math.PI - GAP, n: Math.ceil(count / 2) }, { from: Math.PI + GAP, to: 2 * Math.PI - GAP, n: Math.floor(count / 2) }]
-    : [{ from: Math.PI + GAP, to: 3 * Math.PI - GAP, n: count }];
+  // Arcs of wall between the openings (entrance at angle π, exit at π/2). Paintings go on the arcs
+  // long enough to hold them, shared out by length; short arcs just get torches.
+  const openings = hasExit ? [Math.PI / 2, Math.PI] : [Math.PI];
+  const arcs = openings.map((o, i) => {
+    const next = openings[(i + 1) % openings.length] + (i + 1 >= openings.length ? 2 * Math.PI : 0);
+    return { from: o + GAP, to: next - GAP, n: 0 };
+  });
+  const roomy = arcs.filter((a) => a.to - a.from > 1.2);
+  const total = roomy.reduce((t, a) => t + (a.to - a.from), 0);
+  let left = count;
+  roomy.forEach((a, i) => { a.n = i === roomy.length - 1 ? left : Math.round((count * (a.to - a.from)) / total); left -= a.n; });
   const anchors = arcs.flatMap((a) => Array.from({ length: a.n }, (_, i) => {
     const { p, n } = wallAt(a.from + ((a.to - a.from) * (i + 0.5)) / a.n, 1.9);
     return { pos: p.clone().addScaledVector(n, -0.35), wall: p, normal: n.clone().negate() }; // normal faces into the cave
   }));
 
   // Torch spots: at the ends of each arc (beside the tunnel mouths) and between each pair of paintings
-  const torchSpots = arcs.flatMap((a) => (a.n === 0 ? [] : Array.from({ length: a.n + 1 }, (_, j) =>
-    wallAt(a.from + ((a.to - a.from) * j) / a.n, 2.2)))).slice(0, MAX_TORCHES - (hasExit ? 2 : 1));
+  const torchSpots = arcs.flatMap((a) => Array.from({ length: Math.max(1, a.n) + 1 }, (_, j) =>
+    wallAt(a.from + ((a.to - a.from) * j) / Math.max(1, a.n), 2.2))).slice(0, MAX_TORCHES - (hasExit ? 2 : 1));
   const clearings = [
     ...anchors.map((a) => ({ p: a.wall, r0: 2.1, r1: 3.4 })),
     ...torchSpots.map((t) => ({ p: t.p, r0: 0.7, r1: 1.6 })),
@@ -265,14 +274,17 @@ export function buildCave(scene, { doorZ = 0, exitLength = 0, paintingCount = 5,
       origY += y / 3;
       let k = 1;
       for (const c of clearings) k = Math.min(k, smooth(c.r0, c.r1, Math.hypot(x - c.p.x, y - c.p.y, z - c.p.z)));
-      if (z < cz - RZ * 0.5 || (hasExit && z > cz + RZ * 0.5)) k = Math.min(k, smooth(TR + 0.3, TR + 1.6, Math.hypot(x - cx, y - TCY)));
+      if (z < cz - RZ * 0.5) k = Math.min(k, smooth(TR + 0.3, TR + 1.6, Math.hypot(x - cx, y - TCY)));
+      if (hasExit && x > cx + RX * 0.5) k = Math.min(k, smooth(TR + 0.3, TR + 1.6, Math.hypot(z - cz, y - TCY)));
       const disp = Math.min(0.9, Math.max(0, 0.4 + 0.4 * noise(x, y, z))) * k; // inward only, capped
       x -= d.x * disp; y -= d.y * disp; z -= d.z * disp;
       if (y < 0) y = 0; // flat floor
       tri.push(x, y, z);
       cxT += x / 3; cyT += y / 3; czT += z / 3;
     }
-    const inMouth = origY > 0 && (czT < cz - RZ * 0.5 || (hasExit && czT > cz + RZ * 0.5)) && Math.hypot(cxT - cx, cyT - TCY) < TR - 0.12;
+    const inMouth = origY > 0 && (
+      (czT < cz - RZ * 0.5 && Math.hypot(cxT - cx, cyT - TCY) < TR - 0.12)
+      || (hasExit && cxT > cx + RX * 0.5 && Math.hypot(czT - cz, cyT - TCY) < TR - 0.12));
     if (inMouth) continue;
     keepPos.push(...tri);
     for (let j = 0; j < 3; j++) keepUv.push(suv.getX(i + j), suv.getY(i + j));
@@ -284,8 +296,9 @@ export function buildCave(scene, { doorZ = 0, exitLength = 0, paintingCount = 5,
   const rockWall = torchlit({ map: rock, triplanar: true, uvScale: [1 / 3.5, 1] });
   scene.add(new THREE.Mesh(shell, rockWall));
 
-  // Tunnels: rough tubes with flat floors, clean where they meet a doorway (at `cleanZ`)
-  const tunnel = (z0, z1, cleanZ) => {
+  // Tunnels: rough tubes with flat floors, clean where they meet a doorway (at `cleanZ`).
+  // Built along z; `alongX` turns it to run along x instead, through the cave's center line.
+  const tunnel = (z0, z1, cleanZ, alongX = false) => {
     const L = z1 - z0;
     const tube = new THREE.CylinderGeometry(TR, TR, L, 48, Math.ceil(L * 5), true);
     tube.rotateX(Math.PI / 2);
@@ -301,11 +314,12 @@ export function buildCave(scene, { doorZ = 0, exitLength = 0, paintingCount = 5,
       if (y < 0.01) y = 0.01; // flat floor (just above the cave floor where they overlap)
       tp.setXYZ(i, x, y, z);
     }
+    if (alongX) { tube.rotateY(Math.PI / 2); tube.translate(0, 0, cz); } // (x, y, z) -> (z, y, cz - x)
     tube.computeVertexNormals();
     scene.add(new THREE.Mesh(tube, rockWall));
   };
   tunnel(doorZ, tunnelEnd, doorZ);
-  if (hasExit) tunnel(exitStart, exitZ, exitZ);
+  if (hasExit) tunnel(exitStart, exitX, exitX, true);
 
   // Stalagmites (obstacles) and stalactites
   const rockMat = torchlit({ map: rock, triplanar: true, uvScale: [1 / 1.5, 1], tint: 0xd8c8b0 });
@@ -369,7 +383,7 @@ export function buildCave(scene, { doorZ = 0, exitLength = 0, paintingCount = 5,
   };
   for (const { p, n } of torchSpots) addTorch(p.clone().addScaledVector(n, -0.12), n);
   addTorch(new V3(TR - 0.45, 1.9, doorZ + TUNNEL * 0.55), new V3(1, 0, 0)); // in the tunnel
-  if (hasExit) addTorch(new V3(-(TR - 0.45), 1.9, (zFar + exitZ) / 2), new V3(-1, 0, 0)); // in the exit tunnel
+  if (hasExit) addTorch(new V3((xFar + exitX) / 2, 1.9, cz + (TR - 0.45)), new V3(0, 0, 1)); // in the exit tunnel
   torch.torchCount.value = torches.length;
 
   const update = (t) => {
@@ -383,17 +397,17 @@ export function buildCave(scene, { doorZ = 0, exitLength = 0, paintingCount = 5,
 
   return {
     anchors,
-    exitZ: hasExit ? exitZ : null,
+    exit: hasExit ? { x: exitX, z: cz } : null, // the next room's doorway (facing -x)
     // For the museum map (the room's name is filled in by whoever names the room)
     map: {
       rooms: [{ name: 'The Cave', shape: { type: 'ellipse', cx, cz, a: RX * floorS, b: RZ * floorS }, fill: 'cave' }],
       passages: [
         { shape: rect(-1.3, 1.3, doorZ, zEntry + 0.8), fill: 'cave' },
-        ...(hasExit ? [{ shape: rect(-1.3, 1.3, zFar - 0.8, exitZ), fill: 'cave' }] : []),
+        ...(hasExit ? [{ shape: rect(xFar - 0.8, exitX, cz - 1.3, cz + 1.3), fill: 'cave' }] : []),
       ],
       openings: [
         { shape: rect(-1.25, 1.25, zEntry - 0.8, zEntry + 1.0), fill: 'cave' },
-        ...(hasExit ? [{ shape: rect(-1.25, 1.25, zFar - 1.0, zFar + 0.8), fill: 'cave' }] : []),
+        ...(hasExit ? [{ shape: rect(xFar - 1.0, xFar + 0.8, cz - 1.25, cz + 1.25), fill: 'cave' }] : []),
       ],
       features: [
         ...rocks,
@@ -404,7 +418,7 @@ export function buildCave(scene, { doorZ = 0, exitLength = 0, paintingCount = 5,
       { type: 'rect', minX: -0.85, maxX: 0.85, minZ: doorZ - 0.9, maxZ: zEntry + 2.6 }, // tunnel, overlapping the cave floor
       // Measured at head height (the dome leans in as it rises), clear of the bulgiest rock
       { type: 'ellipse', cx, cz, a: RX * headS - 1.5, b: RZ * headS - 1.5 },
-      ...(hasExit ? [{ type: 'rect', minX: -0.85, maxX: 0.85, minZ: cz + RZ * headS - 2.2, maxZ: exitZ + 0.9 }] : []), // exit tunnel
+      ...(hasExit ? [{ type: 'rect', minX: cx + RX * headS - 2.2, maxX: exitX + 0.9, minZ: cz - 0.85, maxZ: cz + 0.85 }] : []), // exit tunnel
     ],
     // Paintings on the rock: dim in the firelight, with ragged pigment edges
     paintingMaterial: (texture) => torchlit({ map: texture, rockMap: rock, painting: true, veil: 0.6 }),

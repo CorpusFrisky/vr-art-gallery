@@ -71,19 +71,28 @@ function star(ctx, x, y, s, color) {
   ctx.fill();
 }
 
+// Each dome gets its own colors, as if every bay were a separate attempt at the same prompt.
+const DOME_PALETTES = [
+  { field: ['#2638a8', '#17206e'], gold: ['#f3c24c', '#e8b23a', '#ffd76a', '#d79a2a'], pend: '#c99a3e' }, // cobalt
+  { field: ['#1f6f8c', '#0f3a52'], gold: ['#e9d27a', '#d6b85a', '#f4e39a', '#c49b3c'], pend: '#b8a052' }, // teal, pale gold
+  { field: ['#4b2f9e', '#221459'], gold: ['#f0a94a', '#e08f32', '#ffc56a', '#c9762a'], pend: '#c08440' }, // violet, orange gold
+  { field: ['#1c2c78', '#0a1238'], gold: ['#f6dc8c', '#e6c76a', '#fff0b0', '#d4b052'], pend: '#cfb470' }, // midnight
+  { field: ['#1f5e4e', '#0c3027'], gold: ['#e4c25a', '#d1aa3c', '#f2d878', '#b98f2c'], pend: '#b7973c' }, // malachite
+];
+
 // The dome: deep blue tesserae, gold stars, gold ribs radiating from a gold medallion,
 // a second smaller medallion, and pendentive gold outside the circle. Rendered small and
 // shown pixelated.
-function domeTexture(seed, { field = 'blue' } = {}) {
+function domeTexture(seed, { field = 'blue', palette = DOME_PALETTES[0] } = {}) {
   const S = 384, C = S / 2;
   const [c, ctx] = makeCanvas(S, S);
   const r = rng(seed);
-  const gold = ['#f3c24c', '#e8b23a', '#ffd76a', '#d79a2a'];
+  const gold = palette.gold;
   // pendentive gold all over, then the blue field inside the circle
-  ctx.fillStyle = '#c99a3e';
+  ctx.fillStyle = palette.pend;
   ctx.fillRect(0, 0, S, S);
   const fieldG = ctx.createRadialGradient(C, C, 0, C, C, C);
-  if (field === 'blue') { fieldG.addColorStop(0, '#2638a8'); fieldG.addColorStop(1, '#17206e'); }
+  if (field === 'blue') { fieldG.addColorStop(0, palette.field[0]); fieldG.addColorStop(1, palette.field[1]); }
   else { fieldG.addColorStop(0, '#f0c662'); fieldG.addColorStop(1, '#b98428'); }
   ctx.fillStyle = fieldG;
   ctx.beginPath(); ctx.arc(C, C, C * 0.97, 0, Math.PI * 2); ctx.fill();
@@ -252,19 +261,40 @@ function signTexture(text) {
   return tex(c);
 }
 
-// A dome over a rectangular bay: starts as the bay's rectangle and rounds into a dome (a sail vault),
-// a little lopsided. UVs are a top-down projection of the dome texture.
-function sailDome(a0, b0, height, wobble, seed) {
-  const segs = 96, rings = 32, pos = [], uv = [], idx = [];
+// A dome over a rectangular bay: starts as the bay's rectangle and rounds into a dome (a sail vault).
+// The shell is ribbed into lobes like a melon and pushed into a few random hills, mostly bulging down
+// toward you, so they loom as you walk underneath. Its rim and crown stay put. UVs are a top-down
+// projection of the dome texture.
+function sailDome(a0, b0, height, seed) {
+  const r = rng(Math.floor(seed * 1000) + 7);
+  const segs = 160, rings = 56, pos = [], uv = [], idx = [];
+  const lobes = 6 + Math.floor(r() * 7);               // 6..12 ribs
+  const ribDepth = 0.35 + r() * 0.35;                    // how deep the scallops between ribs go
+  const hills = Array.from({ length: 5 + Math.floor(r() * 5) }, () => ({
+    th: r() * Math.PI * 2, t: 0.2 + r() * 0.6,
+    amp: (r() < 0.85 ? -1 : 1) * (0.9 + r() * 1.4),      // mostly toward you, up to ~2.3m
+    wth: 0.22 + r() * 0.4, wt: 0.07 + r() * 0.11,
+  }));
+  const twist = (r() - 0.5) * 0.5;                       // the ribs spiral a little
   for (let j = 0; j <= rings; j++) {
-    const t = j / rings, rs = Math.cos((t * Math.PI) / 2), y = height * Math.sin((t * Math.PI) / 2);
-    const p = 40 + (2 - 40) * Math.min(1, t * 2.2) ** 0.5; // starts nearly square, so the corners close
+    const t = j / rings, rs = Math.cos((t * Math.PI) / 2), y0 = height * Math.sin((t * Math.PI) / 2);
+    const p = 40 + (2 - 40) * Math.min(1, t * 2.2) ** 0.5;
+    const env = Math.sin(Math.PI * t) ** 1.2;            // zero at the rim and the crown
     for (let i = 0; i <= segs; i++) {
       const th = (i / segs) * Math.PI * 2, c = Math.cos(th), s = Math.sin(th);
-      const w = 1 + wobble * Math.sin(3 * th + seed) * Math.sin(Math.PI * t);
-      const x = a0 * rs * Math.sign(c) * Math.abs(c) ** (2 / p) * w;
-      const z = b0 * rs * Math.sign(s) * Math.abs(s) ** (2 / p) * w;
-      pos.push(x, y * (1 + 0.04 * Math.sin(2 * th + seed) * t), z);
+      let x = a0 * rs * Math.sign(c) * Math.abs(c) ** (2 / p);
+      let z = b0 * rs * Math.sign(s) * Math.abs(s) ** (2 / p);
+      let y = y0;
+      // displacement along the dome's own outward direction (negative = down toward the room)
+      let d = -ribDepth * (1 - Math.abs(Math.cos((lobes * (th + twist * t)) / 2)) ** 0.5);
+      for (const h of hills) {
+        const dth = Math.atan2(Math.sin(th - h.th), Math.cos(th - h.th));
+        d += h.amp * Math.exp(-((dth / h.wth) ** 2) - ((t - h.t) / h.wt) ** 2);
+      }
+      d *= env;
+      const n = new V3(x / (a0 * a0), y / (height * height) || 1e-6, z / (b0 * b0)).normalize();
+      x += n.x * d; y += n.y * d; z += n.z * d;
+      pos.push(x, y, z);
       uv.push(x / (2 * a0) + 0.5, z / (2 * a0) + 0.5);
     }
   }
@@ -277,6 +307,17 @@ function sailDome(a0, b0, height, wobble, seed) {
   g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   g.setIndex(idx);
   g.computeVertexNormals();
+  // Baked shading (the mosaic material is unlit): faces turned toward a soft light from one side
+  // and below are brighter, so the ribs and hills read as shape.
+  const nrm = g.attributes.normal, col = [];
+  const L = new V3(-0.45, -0.8, 0.35).normalize(), n = new V3();
+  for (let i = 0; i < nrm.count; i++) {
+    n.fromBufferAttribute(nrm, i);
+    if (n.y > 0) n.negate(); // the side facing into the room
+    const shade = 0.45 + 0.75 * Math.max(0, n.dot(L)) ** 0.9;
+    col.push(shade, shade, shade * 0.97);
+  }
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
   return g;
 }
 
@@ -343,8 +384,9 @@ export function buildByzantine(scene, { z0 = 0, name = 'The Byzantine Room', art
   const sparkle = sparkleTexture();
   for (let k = 0; k < bays; k++) {
     const bz = z0 - BAY * (k + 0.5);
-    const geo = sailDome(W / 2 + 0.2, BAY / 2 + 0.05, DOME_H, 0.03 + r() * 0.03, r() * 6); // edges tucked just behind the walls
-    add(new THREE.Mesh(geo, basic(domeTexture(300 + k), { color: 0xb2a898 })), 0, H, bz);
+    const geo = sailDome(W / 2 + 0.2, BAY / 2 + 0.05, DOME_H, r() * 6); // edges tucked just behind the walls
+    const palette = DOME_PALETTES[k % DOME_PALETTES.length];
+    add(new THREE.Mesh(geo, basic(domeTexture(300 + k, { palette }), { color: 0xc4baa8, vertexColors: true })), 0, H, bz);
     const st = sparkle.clone(); st.needsUpdate = true;
     const glim = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: st, transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
     glim.scale.setScalar(0.995);

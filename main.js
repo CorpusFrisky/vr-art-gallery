@@ -961,13 +961,13 @@ function buildRoom(length, doorway = null) { // doorway: the connected room, if 
   return { zMin, zMax };
 }
 
-function hangArtwork(art, { texture, aspect }, position, rotationY, { hero = false, parent = scene, frameMaterial = frameMat, artY = ART_Y } = {}) {
+function hangArtwork(art, { texture, aspect }, position, rotationY, { hero = false, parent = scene, frameMaterial = frameMat, artY = ART_Y, maxArtH = null, maxArtW = null } = {}) {
   const group = new THREE.Group();
   group.position.copy(position);
   group.rotation.y = rotationY;
 
-  const maxH = hero ? MAX_ART_H * 1.15 : MAX_ART_H;
-  const maxW = hero ? MAX_ART_W * 1.4 : MAX_ART_W;
+  const maxH = maxArtH ?? (hero ? MAX_ART_H * 1.15 : MAX_ART_H);
+  const maxW = maxArtW ?? (hero ? MAX_ART_W * 1.4 : MAX_ART_W);
   let h = maxH, w = h * aspect;
   if (w > maxW) { w = maxW; h = w / aspect; }
 
@@ -1148,7 +1148,7 @@ async function buildGallery() {
   clickables.push(...lobby.clickables);
 
   // The cave, off the lobby's far end, with a second tunnel out the far side
-  let cavePlacements = [], hallEntranceZ = LOBBY.D;
+  let cavePlacements = [], hallDoor = null;
   if (caveRoom) {
     const caveArt = (caveRoom.artworks || []).filter((a) => a && a.file);
     const cave = buildCave(scene, { doorZ: LOBBY.D, exitLength: 6, paintingCount: caveArt.length, hideable, obstacles });
@@ -1156,22 +1156,23 @@ async function buildGallery() {
     caveUpdate = cave.update;
     cave.map.rooms[0].name = caveName;
     addToMap(cave.map);
-    hallEntranceZ = cave.exitZ;
+    hallDoor = cave.exit;
     for (const a of caveArt) artRoom.set(a.file, caveName);
     cavePlacements = caveArt.map((art, i) => async () => {
       hangCavePainting(art, await loadArt(art.file), cave.anchors[i], cave.paintingMaterial).userData.order = 1000 + i;
     });
   }
 
-  // The stained-glass hall, past the cave. It's built in its own coordinates (entrance at z = 0,
-  // extending toward -z), then turned around and moved so its entrance meets the cave's exit tunnel.
+  // The stained-glass hall, north of the cave. It's built in its own coordinates (entrance at z = 0,
+  // extending toward -z), then turned and moved so its entrance meets the cave's exit tunnel
+  // (which runs toward +x). Without a cave, it opens straight off the lobby's far end.
   const [hero, ...rest] = artworks;
   const perWall = Math.ceil(rest.length / 2);
   const length = Math.max(17.5, perWall * SLOT + END_MARGIN * 2);
   Object.assign(STYLE, hall.roomStyle || manifest.roomStyle || {}); // optional overrides of the melting-glass controls
   const hallGroup = new THREE.Group();
-  hallGroup.rotation.y = Math.PI;
-  hallGroup.position.set(0, 0, hallEntranceZ);
+  if (hallDoor) { hallGroup.rotation.y = -Math.PI / 2; hallGroup.position.set(hallDoor.x, 0, hallDoor.z); }
+  else { hallGroup.rotation.y = Math.PI; hallGroup.position.set(0, 0, LOBBY.D); }
   scene.add(hallGroup);
   hallGroup.updateMatrixWorld(true);
   stage = hallGroup;
@@ -1220,11 +1221,13 @@ async function buildGallery() {
         console.warn(`Failed to load ${p.art.file}`, err);
       }
     }),
-    // Byzantine pieces hang in the middle of each bay, in gold frames like icons
+    // Byzantine pieces hang in the middle of each bay, in gold frames like icons. The walls are tall,
+    // so they hang large; pieces marked "featured" fill the space up to the windows.
     ...byzArt.map(async (art, i) => {
       try {
         const slot = byz.slots[i];
-        hangArtwork(art, await loadArt(art.file), slot.pos, slot.rot, { frameMaterial: iconFrameMat, artY: 1.9 }).userData.order = i;
+        const size = art.featured ? { artY: 2.7, maxArtH: 2.9, maxArtW: 3.8 } : { artY: 2.4, maxArtH: 2.3, maxArtW: 3.0 };
+        hangArtwork(art, await loadArt(art.file), slot.pos, slot.rot, { frameMaterial: iconFrameMat, ...size }).userData.order = i;
       } catch (err) {
         console.warn(`Failed to load ${art.file}`, err);
       }
