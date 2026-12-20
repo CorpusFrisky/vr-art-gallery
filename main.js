@@ -1176,6 +1176,7 @@ function grab(piece, controller = null) {
   u.anchorQuat = camera.getWorldQuaternion(new THREE.Quaternion());
   held = piece;
   holdZoom = 1;
+  u.maxDist = Infinity;
   floating.add(piece);
   document.body.classList.add('holding');
 }
@@ -1188,6 +1189,36 @@ function release(piece = held) {
   document.body.classList.remove('holding');
 }
 
+// Stand at least this far from a piece's wall to pick it up (otherwise it'd float into the wall).
+const MIN_GRAB_DIST = 2.0;
+const TOO_CLOSE_MSG = "Hey! Dude! Back up! It's rude to block everyone else's view. Besides, I can just come to you.";
+
+// Straight-out distance from a piece's wall to the camera.
+function wallDistance(piece) {
+  const u = piece.userData;
+  u.homeParent.updateWorldMatrix(true, false);
+  const home = u.homePos.clone().applyMatrix4(u.homeParent.matrixWorld);
+  const normal = new THREE.Vector3(0, 0, 1).applyQuaternion(u.homeParent.getWorldQuaternion(new THREE.Quaternion()));
+  return camera.getWorldPosition(new THREE.Vector3()).sub(home).dot(normal);
+}
+
+// Desktop/phone pickup, with the personal-space check.
+function tryGrab(piece) {
+  const d = wallDistance(piece);
+  if (d < MIN_GRAB_DIST) { showToast(TOO_CLOSE_MSG); return; }
+  grab(piece);
+  piece.userData.maxDist = d - 0.4; // never float back past its own wall
+}
+
+let toastTimer = 0;
+function showToast(text) {
+  const el = document.getElementById('toast');
+  el.textContent = text;
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 3800);
+}
+
 // How far away a piece should float so it fills most of the screen.
 function viewDistance(size) {
   const v = THREE.MathUtils.degToRad(camera.fov) / 2;
@@ -1196,7 +1227,7 @@ function viewDistance(size) {
 }
 
 const tPos = new THREE.Vector3(), tQuat = new THREE.Quaternion(), tmpQ = new THREE.Quaternion();
-const camPos = new THREE.Vector3(), camQuat = new THREE.Quaternion(), wobble = new THREE.Euler();
+const camPos = new THREE.Vector3(), center3 = new THREE.Vector3(), faceM = new THREE.Matrix4();
 function updateFloating(dt, time) {
   const k = 1 - Math.exp(-dt * 7); // smooth, slightly floaty follow
   const fm = focusShell.material;
@@ -1213,11 +1244,13 @@ function updateFloating(dt, time) {
       scale = Math.min(1, 1.1 / Math.max(u.size.w + u.extra, u.size.h));
       tPos.add(new THREE.Vector3((-u.extra / 2) * scale, 0.05, -0.3).applyQuaternion(tQuat));
     } else if (u.state === 'held') {
-      // Desktop/phone: hovering where you first looked at it, gently bobbing
+      // Desktop/phone: holding still where you first looked at it, squarely facing you.
+      // The picture + label pair is centered on that spot; the pair turns to face you if you move.
       const span = { w: u.size.w + u.extra, h: u.size.h }; // piece + label side by side
-      tPos.set(-u.extra / 2, Math.sin(time * 1.3) * 0.015, -viewDistance(span) * holdZoom).applyQuaternion(u.anchorQuat).add(u.anchorPos);
-      wobble.set(Math.sin(time * 0.9) * 0.025, Math.sin(time * 0.7) * 0.035, 0);
-      tQuat.copy(u.anchorQuat).multiply(tmpQ.setFromEuler(wobble));
+      center3.set(0, 0, -Math.min(viewDistance(span) * holdZoom, u.maxDist)).applyQuaternion(u.anchorQuat).add(u.anchorPos);
+      camera.getWorldPosition(camPos);
+      tQuat.setFromRotationMatrix(faceM.lookAt(camPos, center3, UP)); // +z (the picture's front) toward you
+      tPos.set(-u.extra / 2, 0, 0).applyQuaternion(tQuat).add(center3);
       // Walk away from where you picked it up and it goes home on its own
       if (camera.getWorldPosition(camPos).distanceTo(u.anchorPos) > 6) release(piece);
     } else {
@@ -1254,7 +1287,7 @@ document.addEventListener('mousedown', (e) => {
   grabRay.setFromCamera(new THREE.Vector2(0, 0), camera);
   const piece = pieceAt(grabRay);
   if (held) { if (piece === held) openViewer(held); else release(); return; }
-  if (piece) grab(piece);
+  if (piece) tryGrab(piece);
 });
 document.addEventListener('contextmenu', (e) => { if (controls.isLocked || held) e.preventDefault(); });
 window.addEventListener('wheel', (e) => {
@@ -1276,7 +1309,7 @@ renderer.domElement.addEventListener('touchend', (e) => {
   grabRay.setFromCamera(ndc, camera);
   const piece = pieceAt(grabRay);
   if (held) { if (piece === held) openViewer(held); else release(); return; }
-  if (piece) grab(piece);
+  if (piece) tryGrab(piece);
 });
 
 // ---------- Full-screen still view ----------
