@@ -4,6 +4,8 @@ import { PointerLockControls } from 'three/addons/controls/PointerLockControls.j
 import { XRControllerModelFactory } from 'three/addons/webxr/XRControllerModelFactory.js';
 import { OBB } from 'three/addons/math/OBB.js';
 import { buildCave, doorwayPath, CAVE } from './cave.js';
+import { buildLobby, LOBBY } from './lobby.js';
+import { museumMap, addToMap, drawMap } from './map.js';
 import {
   STYLE, scaleStyle, rng, pick, makeCanvas, densify, polyPath, archPoints, circlePoints, makeWarp, paintGlass, bleedMask,
 } from './glass.js';
@@ -60,13 +62,16 @@ scene.fog = new THREE.Fog(0xf1e6d2, 45, 130);
 // The rig is what moves around; the camera (and VR controllers) live inside it.
 const rig = new THREE.Group();
 scene.add(rig);
-const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.05, 150);
+const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.05, 900); // far enough for the lobby's sky
 camera.position.set(0, EYE, 0);
 rig.add(camera);
 
 const paintings = [];  // meshes we raycast against for the info HUD
 const hideables = [];  // objects that vanish if a held piece would clip through them
 const hideable = (obj) => { hideables.push(obj); return obj; };
+const clickables = []; // things you can click that aren't artwork (e.g. the ticket machine)
+const artRoom = new Map(); // artwork file -> room name (for the map's list)
+let galleryTitle = 'The Gallery';
 const obstacles = [];  // tables etc. you can't walk through (x/z boxes)
 const walkable = [];  // regions you can stand in: rects and ellipses (gallery, tunnel, cave)
 let caveUpdate = null;
@@ -382,7 +387,7 @@ function buildTower(length, cz) {
       p: lerp(10, 2, Math.min(1, e * 1.3)),           // rectangle -> circle
       twist: Math.pow(e, 1.3) * 1.6 * Math.PI * sw,     // spiraling up
       cx: Math.sin(t * Math.PI * 1.4) * 2.2 * t * sw,   // sway
-      cz: cz + Math.sin(t * Math.PI * 0.9 + 1) * 3 * t * sw,
+      cz: cz - Math.sin(t * Math.PI * 0.9 + 1) * 3 * t * sw, // sways away from the lobby at first
     };
   };
   const ringPoint = (g, t, i) => {
@@ -392,7 +397,8 @@ function buildTower(length, cz) {
     const wob = 1 + 0.045 * sw * Math.sin(5 * th + t * 9) * Math.min(1, t * 6); // melting walls
     x *= wob; z *= wob;
     const ct = Math.cos(g.twist), st = Math.sin(g.twist);
-    return [g.cx + x * ct - z * st, g.y, g.cz + x * st + z * ct];
+    // never past the wall shared with the lobby (z = 0), or it shows through over there
+    return [g.cx + x * ct - z * st, g.y, Math.min(-0.05, g.cz + x * st + z * ct)];
   };
 
   const pos = [], uv = [], col = [], idx = [];
@@ -1043,6 +1049,7 @@ async function buildGallery() {
   document.getElementById('gallery-title').textContent = title;
   document.getElementById('gallery-artist').textContent = manifest.artist || '';
 
+  galleryTitle = title;
   // Rooms: each folder in art/ (see scripts/build-manifest.mjs). The stained-glass hall is the
   // main room; a cave room connects through a doorway in its entrance wall.
   const rooms = Array.isArray(manifest.rooms) ? manifest.rooms
@@ -1058,13 +1065,33 @@ async function buildGallery() {
   const length = Math.max(17.5, perWall * SLOT + END_MARGIN * 2);
   Object.assign(STYLE, hall.roomStyle || manifest.roomStyle || {}); // optional overrides of the melting-glass controls
   const t0 = performance.now();
-  const { zMin, zMax } = buildRoom(length, caveRoom);
+  // The hall's archway leads into the lobby, where you start; the cave is off the lobby's far end.
+  const { zMin, zMax } = buildRoom(length, { name: 'Lobby' });
+  addToMap({
+    rooms: [{ name: hall.name || 'The Hall', shape: { type: 'rect', minX: -ROOM_W / 2, maxX: ROOM_W / 2, minZ: zMin, maxZ: zMax }, fill: 'hall' }],
+    features: [
+      ...[-1, 1].map((sx) => ({ kind: 'stained-glass', shape: { type: 'line', pts: [[sx * ROOM_W / 2, zMin], [sx * ROOM_W / 2, zMax]] } })),
+      ...obstacles.map((o) => ({ kind: 'table', shape: { type: 'rect', ...o } })), // so far, only the hall's tables
+    ],
+  });
+  for (const a of hall.artworks || []) artRoom.set(a.file, hall.name || 'The Hall');
+  const lobby = buildLobby(scene, {
+    z0: zMax, hallName: hall.name || 'The Hall', caveName: caveRoom ? caveRoom.name || 'The Cave' : null,
+    onTicket: () => dispenseMap(lobby.ticketSlot, lobby.ticketOut),
+  });
+  addToMap(lobby.map);
+  walkable.push(...lobby.walkable);
+  obstacles.push(...lobby.obstacles);
+  clickables.push(...lobby.clickables);
   let cavePlacements = [];
   if (caveRoom) {
     const caveArt = (caveRoom.artworks || []).filter((a) => a && a.file);
-    const cave = buildCave(scene, { doorZ: zMax, paintingCount: caveArt.length, hideable, obstacles });
+    const cave = buildCave(scene, { doorZ: zMax + LOBBY.D, paintingCount: caveArt.length, hideable, obstacles });
     walkable.push(...cave.walkable);
     caveUpdate = cave.update;
+    cave.map.rooms[0].name = caveRoom.name || 'The Cave';
+    addToMap(cave.map);
+    for (const a of caveArt) artRoom.set(a.file, caveRoom.name || 'The Cave');
     cavePlacements = caveArt.map((art, i) => async () => {
       hangCavePainting(art, await loadArt(art.file), cave.anchors[i], cave.paintingMaterial);
     });
@@ -1102,8 +1129,9 @@ async function buildGallery() {
   await Promise.all(cavePlacements.map((hang) => hang().catch((err) => console.warn('Failed to load a cave painting', err))));
 }
 
-// Start just inside the entrance, facing down the center aisle
-rig.position.set(0, 0, -1.2);
+// Start in the lobby, facing the cave archway, with the kiosk ahead and the window to the right
+rig.position.set(-1.5, 0, 2.5);
+camera.rotation.set(0, Math.PI, 0);
 
 // ---------- Collision ----------
 function blocked(x, z, pad = 0.35) {
@@ -1132,7 +1160,7 @@ document.getElementById('enter').addEventListener('click', () => {
 });
 controls.addEventListener('lock', () => { overlay.classList.add('hidden'); document.body.classList.add('exploring'); });
 controls.addEventListener('unlock', () => {
-  if (!renderer.xr.isPresenting && !viewerOpen) overlay.classList.remove('hidden');
+  if (!renderer.xr.isPresenting && !viewerOpen && !mapOpen) overlay.classList.remove('hidden');
   document.body.classList.remove('exploring');
 });
 
@@ -1193,6 +1221,7 @@ for (let i = 0; i < 2; i++) {
     grabRay.ray.origin.setFromMatrixPosition(controller.matrixWorld);
     grabRay.ray.direction.set(0, 0, -1).applyMatrix4(tmpMatrix);
     if (hitsFlashButton(grabRay)) { toggleFlashlight(); return; } // the other hand works the flashlight
+    if (!held && clickAt(grabRay)) return;
     const piece = pieceAt(grabRay);
     if (piece) { grab(piece, controller); return; }
     controller.userData.aiming = true;
@@ -1219,11 +1248,13 @@ for (let i = 0; i < 2; i++) {
   const grip = renderer.xr.getControllerGrip(i);
   grip.add(controllerModels.createControllerModel(grip));
   rig.add(grip);
+  controller.userData.grip = grip;
   controllers.push(controller);
 }
 
 let snapLatched = false;
 function updateVR() {
+  updateWristMap();
   marker.visible = false;
   let turn = 0;
   for (const c of controllers) {
@@ -1255,6 +1286,7 @@ function updateVR() {
 
 renderer.xr.addEventListener('sessionstart', () => {
   release();
+  rig.rotation.y = new THREE.Euler().setFromQuaternion(camera.quaternion, 'YXZ').y; // keep facing the same way
   overlay.classList.add('hidden');
   if (controls.isLocked) controls.unlock();
 });
@@ -1374,6 +1406,16 @@ function wallDistance(piece) {
   return camera.getWorldPosition(new THREE.Vector3()).sub(home).dot(normal);
 }
 
+// Click something that isn't artwork (e.g. the ticket machine), if it's nearer than any artwork.
+function clickAt(ray) {
+  const hit = ray.intersectObjects(clickables, true)[0];
+  if (!hit) return false;
+  const art = ray.intersectObjects(paintings, false)[0];
+  if (art && art.distance < hit.distance) return false;
+  hit.object.userData.onClick?.();
+  return true;
+}
+
 // Desktop/phone pickup, with the personal-space check.
 function tryGrab(piece) {
   const d = wallDistance(piece);
@@ -1466,6 +1508,7 @@ document.addEventListener('mousedown', (e) => {
     else release();
     return;
   }
+  if (clickAt(grabRay)) return;
   if (piece) tryGrab(piece);
 });
 document.addEventListener('contextmenu', (e) => { if (controls.isLocked || held) e.preventDefault(); });
@@ -1493,6 +1536,7 @@ renderer.domElement.addEventListener('touchend', (e) => {
     else release();
     return;
   }
+  if (clickAt(grabRay)) return;
   if (piece) tryGrab(piece);
 });
 
@@ -1523,12 +1567,16 @@ function closeViewer() {
   if (!viewerOpen) return;
   viewerOpen = false;
   viewer.hidden = true;
+  resumePointer();
+}
+
+// After an on-screen panel (full-screen view, map) closes: grab the mouse again. If the browser
+// refuses (e.g. after Esc), fall back to the start screen, whose button resumes.
+function resumePointer() {
   if (isTouch) return;
-  // Back to the held view: grab the mouse again. If the browser refuses (e.g. after Esc),
-  // fall back to the start screen, whose button resumes.
   try { document.body.requestPointerLock()?.catch?.(() => {}); } catch { /* ignore */ }
   setTimeout(() => {
-    if (!controls.isLocked && !viewerOpen && !renderer.xr.isPresenting) overlay.classList.remove('hidden');
+    if (!controls.isLocked && !viewerOpen && !mapOpen && !renderer.xr.isPresenting) overlay.classList.remove('hidden');
   }, 500);
 }
 document.getElementById('viewer-back').addEventListener('click', closeViewer);
@@ -1635,7 +1683,9 @@ function updateHUD() {
   raycaster.setFromCamera(center, camera);
   const hit = raycaster.intersectObjects(paintings, false)[0];
   const art = held ? null : hit?.object.userData.art || null; // while holding, the floating label shows it
-  crosshair.classList.toggle('can-grab', held ? hit?.object.userData.piece === held || hitsFlashButton(raycaster) : !!hit);
+  crosshair.classList.toggle('can-grab', held
+    ? hit?.object.userData.piece === held || hitsFlashButton(raycaster)
+    : !!hit || raycaster.intersectObjects(clickables, true).length > 0);
   if (art === shownArt) return;
   shownArt = art;
   if (art) {
@@ -1676,6 +1726,194 @@ function updateClipping() {
   for (const o of clipping) { o.visible = false; hiddenNow.add(o); }
 }
 
+// ---------- Museum map ----------
+// The ticket machine dispenses a paper map (drawn from the live layout, so it's always current).
+// Once you have one: the Map button or M opens map mode; in VR it rides on your left controller.
+let hasMap = false;
+try { hasMap = localStorage.getItem('museum.hasMap') === '1'; } catch { /* private mode etc. */ }
+document.body.classList.toggle('has-map', hasMap);
+const mapPanel = document.getElementById('map-panel');
+const mapCanvas = document.getElementById('map-canvas');
+const mapList = document.getElementById('map-list');
+const mapTip = document.getElementById('map-tip');
+let mapOpen = false, mapView = null;
+
+function artOnMap() {
+  const pieces = [...new Set(paintings.map((m) => m.userData.piece))];
+  return pieces.map((piece, i) => {
+    const u = piece.userData;
+    u.homeParent.updateWorldMatrix(true, false);
+    const p = u.homePos.clone().applyMatrix4(u.homeParent.matrixWorld);
+    const n = new THREE.Vector3(0, 0, 1).applyQuaternion(u.homeParent.getWorldQuaternion(new THREE.Quaternion()));
+    return { piece, x: p.x, z: p.z, nx: n.x, nz: n.z, n: i + 1, title: u.art.title || 'Untitled', room: artRoom.get(u.art.file) || '' };
+  });
+}
+
+function playerOnMap() {
+  const p = camera.getWorldPosition(new THREE.Vector3());
+  const d = camera.getWorldDirection(new THREE.Vector3());
+  return { x: p.x, z: p.z, dx: d.x, dz: d.z };
+}
+
+function drawMuseumMap() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const r = mapCanvas.getBoundingClientRect();
+  mapCanvas.width = Math.round(r.width * dpr);
+  mapCanvas.height = Math.round(r.height * dpr);
+  mapView = drawMap(mapCanvas, { art: artOnMap(), player: playerOnMap(), title: 'Museum map', subtitle: galleryTitle, px: dpr });
+}
+
+function buildMapList() {
+  const byRoom = new Map();
+  for (const a of artOnMap()) {
+    if (!byRoom.has(a.room)) byRoom.set(a.room, []);
+    byRoom.get(a.room).push(a);
+  }
+  mapList.replaceChildren(...[...byRoom].flatMap(([room, items]) => {
+    const h = Object.assign(document.createElement('h3'), { textContent: room || 'Artwork' });
+    const ol = document.createElement('ol');
+    for (const a of items) {
+      const li = document.createElement('li');
+      const b = Object.assign(document.createElement('button'), { textContent: `${a.n}. ${a.title}`, title: 'Go there' });
+      b.addEventListener('click', () => travelToArt(a));
+      li.append(b);
+      ol.append(li);
+    }
+    return [h, ol];
+  }));
+}
+
+function openMap() {
+  if (!hasMap || mapOpen || viewerOpen || renderer.xr.isPresenting) return;
+  mapOpen = true;
+  mapPanel.hidden = false;
+  buildMapList();
+  drawMuseumMap();
+  if (controls.isLocked) controls.unlock(); // free the mouse for the map
+}
+function closeMap() {
+  if (!mapOpen) return;
+  mapOpen = false;
+  mapPanel.hidden = true;
+  mapTip.hidden = true;
+  resumePointer();
+}
+
+// Travel: stand a few steps in front of a piece, facing it
+function travelToArt(a) {
+  for (const d of [3.2, 2.6, 4, 5]) {
+    const x = a.x + a.nx * d, z = a.z + a.nz * d;
+    if (walkableAt(x, z) && !blocked(x, z)) {
+      rig.position.set(x, 0, z);
+      camera.rotation.set(0, Math.atan2(a.nx, a.nz), 0, 'YXZ');
+      break;
+    }
+  }
+  closeMap();
+}
+function dotAt(e) {
+  if (!mapView) return null;
+  const r = mapCanvas.getBoundingClientRect(), k = mapCanvas.width / r.width;
+  const sx = (e.clientX - r.left) * k, sy = (e.clientY - r.top) * k;
+  const dot = mapView.dots.find((d) => Math.hypot(d.sx - sx, d.sy - sy) < 13 * mapView.px);
+  return { dot, world: mapView.unproject(sx, sy) };
+}
+mapCanvas.addEventListener('click', (e) => {
+  const hit = dotAt(e);
+  if (!hit) return;
+  if (hit.dot) { travelToArt(hit.dot); return; }
+  const { x, z } = hit.world;
+  if (walkableAt(x, z) && !blocked(x, z)) { rig.position.set(x, 0, z); closeMap(); }
+});
+mapCanvas.addEventListener('mousemove', (e) => {
+  const hit = dotAt(e);
+  const walk = hit && !hit.dot && walkableAt(hit.world.x, hit.world.z) && !blocked(hit.world.x, hit.world.z);
+  mapCanvas.style.cursor = hit?.dot || walk ? 'pointer' : 'default';
+  mapTip.hidden = !hit?.dot;
+  if (hit?.dot) {
+    mapTip.textContent = `${hit.dot.n}. ${hit.dot.title}`;
+    mapTip.style.left = `${e.clientX + 14}px`;
+    mapTip.style.top = `${e.clientY + 10}px`;
+  }
+});
+document.getElementById('map-close').addEventListener('click', closeMap);
+document.getElementById('map-button').addEventListener('click', openMap);
+window.addEventListener('keydown', (e) => {
+  if (e.code === 'KeyM' && !viewerOpen) { e.preventDefault(); if (mapOpen) closeMap(); else openMap(); }
+  else if (e.key === 'Escape' && mapOpen) closeMap();
+});
+window.addEventListener('resize', () => { if (mapOpen) drawMuseumMap(); });
+
+function giveMap() {
+  const first = !hasMap;
+  hasMap = true;
+  try { localStorage.setItem('museum.hasMap', '1'); } catch { /* fine, it just won't be remembered */ }
+  document.body.classList.add('has-map');
+  const ticket = `Ticket #${Math.floor(Math.random() * 9000) + 1000}`;
+  showToast(first
+    ? `🗺️ Here’s your museum map! (${ticket}, admission free.) Press M or tap Map to open it.`
+    : `🗺️ A fresh map, hot off the press. (${ticket}.) Press M or tap Map to open it.`);
+}
+
+// The paper map slides out of the slot, then floats up to you
+const flyers = [];
+function dispenseMap(slot, out) {
+  const [c] = [document.createElement('canvas')];
+  c.width = 420; c.height = 560;
+  drawMap(c, { art: artOnMap(), title: 'Museum map', subtitle: galleryTitle, px: 0.75, plain: true });
+  const paper = new THREE.Mesh(new THREE.PlaneGeometry(0.21, 0.28), new THREE.MeshBasicMaterial({ map: canvasTexture(c), side: THREE.DoubleSide, toneMapped: false }));
+  const p0 = slot.getWorldPosition(new THREE.Vector3());
+  paper.position.copy(p0);
+  paper.lookAt(p0.clone().add(out));
+  paper.rotateX(-0.4);
+  paper.renderOrder = 1001;
+  scene.add(paper);
+  flyers.push({ mesh: paper, t: 0, p0, out: out.clone(), q0: paper.quaternion.clone() });
+}
+function updateFlyers(dt) {
+  for (let i = flyers.length - 1; i >= 0; i--) {
+    const f = flyers[i];
+    f.t += dt;
+    const slid = f.p0.clone().addScaledVector(f.out, 0.2);
+    if (f.t < 0.45) {
+      f.mesh.position.lerpVectors(f.p0, slid, f.t / 0.45);
+    } else {
+      const k = Math.min(1, (f.t - 0.45) / 0.8), e = k * k * (3 - 2 * k);
+      const camPos = camera.getWorldPosition(new THREE.Vector3());
+      const target = camera.getWorldDirection(new THREE.Vector3()).multiplyScalar(0.5).add(camPos).add(new THREE.Vector3(0, -0.12, 0));
+      f.mesh.position.lerpVectors(slid, target, e);
+      f.mesh.quaternion.slerpQuaternions(f.q0, camera.getWorldQuaternion(new THREE.Quaternion()), e);
+      f.mesh.scale.setScalar(1 - 0.5 * e);
+      if (k >= 1) {
+        scene.remove(f.mesh);
+        f.mesh.material.map.dispose();
+        flyers.splice(i, 1);
+        giveMap();
+      }
+    }
+  }
+}
+
+// VR: a small live map on your left controller, like a wrist map
+let wristMap = null, wristT = 0;
+function updateWristMap() {
+  if (!hasMap) return;
+  if (!wristMap) {
+    const c = document.createElement('canvas');
+    c.width = 512; c.height = 512;
+    wristMap = new THREE.Mesh(new THREE.PlaneGeometry(0.22, 0.22), new THREE.MeshBasicMaterial({ map: canvasTexture(c), toneMapped: false, side: THREE.DoubleSide }));
+    wristMap.userData.canvas = c;
+    wristMap.position.set(0, 0.04, 0.06);
+    wristMap.rotation.x = -Math.PI / 2.6;
+  }
+  const left = controllers.find((c) => c.userData.source?.handedness === 'left') || controllers[0];
+  if (wristMap.parent !== left.userData.grip) left.userData.grip.add(wristMap);
+  if ((wristT -= 1) > 0) return; // redraw every ~20 frames
+  wristT = 20;
+  drawMap(wristMap.userData.canvas, { art: artOnMap(), player: playerOnMap(), title: 'Map', px: 0.9 });
+  wristMap.material.map.needsUpdate = true;
+}
+
 // ---------- Loop ----------
 const clock = new THREE.Clock();
 const fwd = new THREE.Vector3(), right = new THREE.Vector3(), move = new THREE.Vector3();
@@ -1708,6 +1946,7 @@ renderer.setAnimationLoop(() => {
   }
   updateFloating(dt, clock.elapsedTime);
   caveUpdate?.(clock.elapsedTime);
+  updateFlyers(dt);
   updateClipping();
   renderer.render(scene, camera);
 });

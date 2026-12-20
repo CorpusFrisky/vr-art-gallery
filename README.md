@@ -6,18 +6,24 @@ A virtual gallery hall for your artwork. It works in a desktop browser, on a pho
 
 ## Add your art
 
-Each folder in `art/` is a room:
+You start in the **lobby** (built in `lobby.js`). It has a ticket kiosk, a roped-off staircase up to a level that's coming soon, and a glass wall looking out on a park you can't walk to. Each folder in `art/` is a room off the lobby:
 
-- `art/post_impressionism/` is the main stained-glass hall.
-- `art/cave/` is the cave, reached through the archway in the hall's entrance wall. Any folder with "cave" in its name gets the cave style.
+- `art/post_impressionism/` is the stained-glass hall, through the archway at one end.
+- `art/cave/` is the cave, down the tunnel at the other end. Any folder with "cave" in its name gets the cave style.
 
 To add art:
 
 1. Put images (`.png .jpg .webp .gif .avif`) in a room's folder.
 2. Run `npm run manifest` (or `node scripts/build-manifest.mjs`).
-3. Edit `gallery.json` to set the gallery `title` and `artist`, each room's `name` (shown on the plaque over the archway), and each piece's `title`, `year` and `description`. If you run the script again, it keeps your edits.
+3. Edit `gallery.json` to set the gallery `title` and `artist`, each room's `name` (shown on the plaques over the archways), and each piece's `title`, `year` and `description`. If you run the script again, it keeps your edits.
 
 In the hall, the **first** artwork is the featured piece on the far wall. The rest alternate between the left and right walls, and the hall gets longer to fit them. In the cave, the paintings sit around the rock walls, with torches between them. Images larger than 2048px are downscaled in the browser.
+
+## The museum map
+
+The ticket machine in the lobby hands out a map. After that, the **🗺 Map** button (or **M**) opens map mode, where you can click anywhere, or on a numbered artwork, to go there. In VR, the map rides on your left controller.
+
+The map is drawn from the live layout, so it updates on its own as the museum grows. Artwork positions come from the scene. Each room's builder registers its footprint, doorways and features with `addToMap()` from `map.js` (see `buildLobby`, `buildCave` and the hall in `buildGallery`). A new room only needs to do the same.
 
 ## Run locally
 

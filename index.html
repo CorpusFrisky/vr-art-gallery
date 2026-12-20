@@ -44,6 +44,32 @@
       opacity: 0; pointer-events: none; transition: opacity 0.25s, transform 0.25s; z-index: 7; }
     #toast.show { opacity: 1; transform: translate(-50%, 0); }
 
+    /* Map */
+    #map-button { position: fixed; top: 14px; right: 14px; z-index: 6; display: none; font: inherit; font-size: 15px;
+      padding: 9px 14px; border-radius: 999px; border: 1px solid rgba(0,0,0,0.12); background: var(--panel); color: var(--fg);
+      cursor: pointer; box-shadow: 0 4px 16px rgba(0,0,0,0.1); }
+    #map-button kbd { border: 1px solid #aaa; border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; font-size: 12px; margin-left: 4px; }
+    body.touch #map-button kbd { display: none; }
+    body.has-map.exploring #map-button { display: block; }
+    #map-panel { position: fixed; inset: 0; z-index: 25; background: #2b241c; display: flex; flex-direction: column; }
+    #map-panel[hidden] { display: none; }
+    .map-head { display: flex; align-items: center; gap: 14px; padding: 10px 14px; color: #f1e6cf; }
+    .map-head h2 { margin: 0; font: 400 20px Georgia, serif; }
+    .map-head .tip { color: #b8a98f; font-size: 13px; margin-left: auto; }
+    #map-close { font: inherit; font-size: 15px; padding: 8px 16px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.3);
+      background: rgba(255,255,255,0.08); color: #f4efe6; cursor: pointer; }
+    .map-body { flex: 1; display: flex; gap: 12px; padding: 0 12px 12px; min-height: 0; }
+    #map-canvas { flex: 1; min-width: 0; height: 100%; border-radius: 8px; box-shadow: 0 8px 30px rgba(0,0,0,0.4); }
+    #map-list { width: 270px; overflow-y: auto; background: #f4ead6; border-radius: 8px; padding: 10px 14px; color: #3d3328; }
+    #map-list h3 { font: 600 14px Georgia, serif; margin: 10px 0 4px; }
+    #map-list ol { list-style: none; margin: 0; padding: 0; }
+    #map-list button { all: unset; display: block; cursor: pointer; padding: 4px 6px; border-radius: 6px; font-size: 13px; line-height: 1.35; }
+    #map-list button:hover { background: rgba(201,154,46,0.2); }
+    #map-tip { position: fixed; z-index: 26; background: #1f1a14; color: #f4ead6; padding: 5px 10px; border-radius: 6px;
+      font-size: 13px; pointer-events: none; }
+    #map-tip[hidden] { display: none; }
+    @media (max-width: 760px) { .map-body { flex-direction: column; } #map-list { width: auto; max-height: 30vh; } .map-head .tip { display: none; } }
+
     /* Full-screen still view of a piece */
     #viewer { position: fixed; inset: 0; z-index: 30; background: #0d0c0b; display: grid; place-items: center;
       overflow: hidden; touch-action: none; cursor: zoom-in; }
@@ -107,7 +133,7 @@
         <b>Click a piece</b> to bring it to you (scroll to move it nearer or farther). It hovers where you found it: click the picture for a full-screen view, or look away and click (or right-click) to send it back.
       </div>
       <div class="help touch-only">Drag to look around. Hold the arrows to walk.<br /><b>Tap a piece</b> to bring it to you. Tap the picture again for full screen, or tap elsewhere to send it back.</div>
-      <div class="help">Turn around: an archway behind you leads down a tunnel to the cave.</div>
+      <div class="help">You start in the lobby. The stained-glass hall is through the archway behind you, and the cave is through the rocky archway ahead. Grab a <b>map</b> from the ticket machine.</div>
       <div class="help">Have a headset? Use the <b>Enter VR</b> button below. <b>Point at a piece and hold the trigger</b> to hold it in your hand. Point at the floor and pull the trigger to teleport, and flick the thumbstick to turn.</div>
     </div>
   </div>
@@ -115,6 +141,19 @@
   <div id="crosshair"></div>
   <div id="hint"></div>
   <div id="toast" role="status" aria-live="polite"></div>
+  <button id="map-button" aria-label="Open the museum map">🗺 Map<kbd>M</kbd></button>
+  <div id="map-panel" hidden>
+    <div class="map-head">
+      <button id="map-close">← Back</button>
+      <h2>Museum map</h2>
+      <span class="tip">Click anywhere to go there · click a numbered dot to visit a piece · M to close</span>
+    </div>
+    <div class="map-body">
+      <canvas id="map-canvas"></canvas>
+      <aside id="map-list"></aside>
+    </div>
+  </div>
+  <div id="map-tip" hidden></div>
   <div id="viewer" hidden>
     <button id="viewer-back">← Back</button>
     <div id="viewer-help">Scroll or pinch to zoom · drag to move · double-click to zoom in/out</div>

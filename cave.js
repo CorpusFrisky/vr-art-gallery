@@ -9,13 +9,15 @@ import * as THREE from 'three';
 import { rng, makeCanvas } from './glass.js';
 
 export const CAVE = {
-  RX: 9, RY: 8, RZ: 8, CY: -1.5,   // dome: ellipsoid radii and center height (the floor cuts it at y = 0)
+  RX: 7.8, RY: 8, RZ: 8, CY: -1.5, // dome: ellipsoid radii and center height (the floor cuts it at y = 0).
+                                   // RX < 8 keeps the cave out of view of the lobby's glass wall (x = -8).
   TR: 1.8, TCY: 1.2,               // tunnel radius and axis height (floor cut at y = 0, top at 3.0)
   TUNNEL: 7,                       // tunnel length from the doorway to the cave mouth
   DOOR_HALF: 1.1, DOOR_SPRING: 1.9, // doorway: half width, height where the arch starts (top = 3.0)
 };
 const MAX_TORCHES = 8;
 const V3 = THREE.Vector3;
+const rect = (minX, maxX, minZ, maxZ) => ({ type: 'rect', minX, maxX, minZ, maxZ });
 const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
 // The doorway outline (in the wall's own x/y), shared by the wall hole and its stone frame.
@@ -295,6 +297,7 @@ export function buildCave(scene, { doorZ = 0, paintingCount = 5, hideable = (o) 
   // Stalagmites (obstacles) and stalactites
   const rockMat = torchlit({ map: rock, triplanar: true, uvScale: [1 / 1.5, 1], tint: 0xd8c8b0 });
   const r = rng(99);
+  const rocks = [];
   const spike = (radius, height, down) => {
     const g = new THREE.ConeGeometry(radius, height, 24, 12);
     const gp = g.attributes.position, seed = r() * 100;
@@ -315,6 +318,7 @@ export function buildCave(scene, { doorZ = 0, paintingCount = 5, hideable = (o) 
     m.position.set(x, h / 2, z);
     scene.add(hideable(m));
     obstacles.push({ minX: x - rad, maxX: x + rad, minZ: z - rad, maxZ: z + rad });
+    rocks.push({ kind: 'rock', shape: { type: 'ellipse', cx: x, cz: z, a: rad, b: rad } });
   }
   for (let k = 0; k < 14; k++) {
     const phi = r() * Math.PI * 2, frac = 0.15 + r() * 0.55;
@@ -365,6 +369,16 @@ export function buildCave(scene, { doorZ = 0, paintingCount = 5, hideable = (o) 
 
   return {
     anchors,
+    // For the museum map (the room's name is filled in by whoever names the room)
+    map: {
+      rooms: [{ name: 'The Cave', shape: { type: 'ellipse', cx, cz, a: RX * floorS, b: RZ * floorS }, fill: 'cave' }],
+      passages: [{ shape: rect(-1.3, 1.3, doorZ, zEntry + 0.8), fill: 'cave' }],
+      openings: [{ shape: rect(-1.25, 1.25, zEntry - 0.8, zEntry + 1.0), fill: 'cave' }],
+      features: [
+        ...rocks,
+        ...torch.torchPos.value.slice(0, torches.length).map((p) => ({ kind: 'torch', shape: { type: 'ellipse', cx: p.x, cz: p.z, a: 0.2, b: 0.2 } })),
+      ],
+    },
     walkable: [
       { type: 'rect', minX: -0.85, maxX: 0.85, minZ: doorZ - 0.9, maxZ: zEntry + 2.6 }, // tunnel, overlapping the cave floor
       // Measured at head height (the dome leans in as it rises), clear of the bulgiest rock
