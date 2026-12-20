@@ -78,7 +78,8 @@
     #viewer.dragging { cursor: grabbing; }
     #viewer[hidden] { display: none; }
     /* The image lives in a stage inset from the window, so zooming keeps a black border */
-    #viewer-stage { position: absolute; inset: 64px 40px 64px; overflow: hidden; display: grid; place-items: center; }
+    #viewer-stage { position: absolute; inset: 64px 40px 64px; overflow: hidden; display: flex; align-items: center; justify-content: center; }
+    /* (flex, not grid: max-height: 100% needs a definite height to resolve against, or tall images spill past the frame) */
     #viewer-stage img { max-width: 100%; max-height: 100%; object-fit: contain;
       box-shadow: 0 12px 48px rgba(0,0,0,0.6); transform-origin: center center; will-change: transform;
       user-select: none; -webkit-user-drag: none; pointer-events: none; }

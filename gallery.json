@@ -11,7 +11,7 @@
           "file": "art/cave/cave_beasts_from_sides.png",
           "title": "prehistoric cave painting on rough limestone, two large beasts entering frame from the edges, open empty center, red ochre and sienna earth pigments — Stable Diffusion × DeepDream",
           "year": "2025",
-          "description": "Made on the project’s first full day, after a morning of DeepDream tests. The herds were working, so we tried the opposite: two big animals entering from the edges around an open center. We made three versions in five minutes. In this one the bull fills the wall, and DeepDream covered its hide in eyes. That was the idea from the start. Prehistoric painters found animals in the rock. The network finds eyes in everything.",
+          "description": "Made on the project’s first full day, after a morning of DeepDream tests. The herds were working, so we tried the opposite: two big animals entering from the edges around an open center. We made three versions in five minutes. In this one the bull fills the wall, and DeepDream covered its hide in eyes. Its head runs off the right edge, but the hide still looks back. Even the small calf at its feet is covered in eyes.",
           "medium": "Stable Diffusion → DeepDream (InceptionV3)",
           "specs": "1536×1024 · gradient ascent on ImageNet-trained InceptionV3"
         },
@@ -27,7 +27,7 @@
           "file": "art/cave/cave_menagerie_2.png",
           "title": "prehistoric cave painting, horse in full stride, iridescent pearlescent stone surface, rainbow highlights on rough textured limestone — Stable Diffusion × DeepDream",
           "year": "2025",
-          "description": "A few minutes after the beasts, we turned to the stone itself. We asked for iridescent, pearlescent rock with rainbow highlights. We wanted to know if DeepDream’s color fringing could pass for mineral sheen. It almost does. One horse fills the frame, and more animals push in at the edges. Later that afternoon we went back to plain ochre and wrote down why.",
+          "description": "Made on the project’s first full day, during an afternoon of DeepDream experiments. This time we turned to the stone itself. We asked for iridescent, pearlescent rock with rainbow highlights. We wanted to know if DeepDream’s color fringing could pass for mineral sheen. It almost does. One horse fills the frame, and more animals push in at the edges. Later that afternoon we went back to plain ochre and wrote down why.",
           "medium": "Stable Diffusion → DeepDream (InceptionV3)",
           "specs": "1536×1024 · iridescent variation"
         },
@@ -35,7 +35,7 @@
           "file": "art/cave/cave_menagerie_large.png",
           "title": "prehistoric cave painting, menagerie of small animals, red ochre and sienna silhouettes on pale cream limestone — Stable Diffusion × DeepDream, 2× upscale",
           "year": "2025",
-          "description": "This is the image we kept coming back to. The guide we wrote that day calls it the gold standard. It came early on day one, two minutes after a smaller test of the same idea. Red ochre and sienna animals scatter across pale limestone with no ground line and no single scale. We were still learning what the network wanted to give us. Here it gave us texture like mineral deposit and animals that drift.",
+          "description": "This is the image we kept coming back to. The guide we wrote that day calls it the gold standard. It came early on day one, two minutes after a smaller test of the same idea. Red ochre and sienna animals scatter across pale limestone with no ground line and no single scale. Near the center, one animal is only an outline, pale inside, as if the pigment ran out.",
           "medium": "Stable Diffusion → DeepDream (InceptionV3)",
           "specs": "1536×1024 · the series’ “gold standard”"
         },
@@ -43,7 +43,7 @@
           "file": "art/cave/cave_menagerie.png",
           "title": "prehistoric cave painting, menagerie of small animals, red ochre and sienna on pale limestone — Stable Diffusion × DeepDream, study at 768×512",
           "year": "2025",
-          "description": "The test that came first. Two minutes later we rendered the same idea at twice the size, and that version became our gold standard. At this scale, DeepDream’s texture reads as stone. Enlarged, the same marks become eyes and fur. We hung both because the pair shows something we kept noticing that day. Pareidolia depends on distance.",
+          "description": "The test that came first. Two minutes later we rendered the same idea at twice the size, and that version became our gold standard. Both hang in this cave. Here, at half the size, the eyes are still pores in the stone.",
           "medium": "Stable Diffusion → DeepDream (InceptionV3)",
           "specs": "768×512 · the same composition as the 1536×1024 “gold standard”"
         }
@@ -58,7 +58,7 @@
           "file": "art/post_impressionism/postimpressionism_conflict_chess.png",
           "title": "chess tournament hall, many hands mid-move holding pieces, black and white checkered boards, geometric grid patterns, thick oil brushstrokes — SDXL, seed 1894",
           "year": "2025",
-          "description": "We made this the afternoon we built the Melting Zone. The first batch went after subjects we expected to break: a clockmaker, a typesetter, a beehive, a fish market and this chess hall. Each is full of small hands doing precise work. Hands were the failure everyone remembered from the diffusion years. We wanted that failure on purpose, dialed up and under control. Faceting went to 0.95. The hands melted into the pieces they hold. The players stayed perfectly still.",
+          "description": "The Melting Zone is our name for the AI artifact where forms melt. Edges won’t hold, and planes slide into each other. We built a pass that does it on purpose, with dials for how far the melting goes. This image comes from the afternoon we built it. The first batch went after subjects we expected to break: a clockmaker, a typesetter, a beehive, a fish market and this chess hall. Each is full of small hands doing precise work. Hands were the failure everyone remembered from the diffusion years. We wanted that failure on purpose, dialed up and under control. Faceting went to 0.95. The hands melted into the pieces they hold. The players stayed perfectly still.",
           "medium": "SDXL 1.0 → Hyperspeed Melting Zone pass",
           "specs": "seed 1894 · 20 steps · cfg 6.0 · passage 0.90 · swirl 0.85 · pointillist 0.85 · facet 0.95 · color 0.80 · edge 0.90"
         },
@@ -66,7 +66,7 @@
           "file": "art/post_impressionism/postimpressionism_pattern_stained_glass.png",
           "title": "stained glass workshop interior, colored glass fragments covering work tables, kaleidoscopic light infection, glass shards everywhere, thick impasto — SDXL, seed 1892",
           "year": "2025",
-          "description": "Same afternoon, next batch. We called it pattern escape: tile, wallpaper, kaleidoscopes, rugs, mosaic and stained glass. These are all subjects where pattern is supposed to stay inside a frame. We wanted to watch it get out. The prompt asked for “kaleidoscopic light infection,” and the model took it literally. The colored light on the floor came out as solid and as leaded as the windows. Three days later, a taller version of this workshop became the blueprint for the hall around you.",
+          "description": "We made this the afternoon we built the Melting Zone, our pass for making forms melt. It came from a batch we called pattern escape: tile, wallpaper, kaleidoscopes, rugs, mosaic and stained glass. These are all subjects where pattern is supposed to stay inside a frame. We wanted to watch it get out. The prompt asked for “kaleidoscopic light infection,” and the model took it literally. The colored light on the floor came out as solid and as leaded as the windows. A taller version we made three days later became the blueprint for the hall around you.",
           "medium": "SDXL 1.0 → Hyperspeed Melting Zone pass",
           "specs": "seed 1892 · 20 steps · cfg 5.5 · passage 0.90 · swirl 0.85 · pointillist 0.95 · facet 0.95 · color 0.95 · edge 0.90"
         },
@@ -74,7 +74,7 @@
           "file": "art/post_impressionism/postimpressionism_pattern_tile_factory.png",
           "title": "tile factory showroom, ceramic tile samples covering every surface, Moroccan tiles, Portuguese azulejos, Victorian encaustic, overwhelming visual density — SDXL, seed 1888",
           "year": "2025",
-          "description": "The first image in the pattern escape batch. We asked for a showroom with every surface tiled and every sample competing. We wanted to know whether the model had any sense of what matters in a room. It didn’t. Floor, wall and table share one skin. Passage went to 0.95, as high as we ever set it. The open doorway is the only place where the pattern runs out.",
+          "description": "The first image in a batch we called pattern escape, made the afternoon we built the Melting Zone, our pass for making forms melt. We asked for a showroom with every surface tiled and every sample competing. We wanted to know whether the model had any sense of what matters in a room. It didn’t. Floor, wall and table share one skin. Passage, the dial for planes bleeding into each other, went to 0.95, as high as we ever set it. The open doorway is the only place where the pattern runs out.",
           "medium": "SDXL 1.0 → Hyperspeed Melting Zone pass",
           "specs": "seed 1888 · 20 steps · cfg 5.5 · passage 0.95 · swirl 0.85 · pointillist 0.90 · facet 0.95 · color 0.90 · edge 0.90"
         },
@@ -82,7 +82,7 @@
           "file": "art/post_impressionism/postimpressionism_stained_glass_wide_window_v3.png",
           "title": "stained glass workshop, pools of red blue gold green light on wooden floorboards, on the right an open window to brown earth and green trees — SDXL, seed 1892, v3",
           "year": "2025",
-          "description": "Three days later, we spent an evening on formats: tall, wide and ultrawide. This was our third try at a wide workshop. Every version had an open window on the right, with nature waiting outside while pattern took the room. This time we pushed the colored light across the whole floor. Color went to 0.98, the highest we ever set it. We wanted a boundary. The trees are where the melting stops.",
+          "description": "We spent one evening trying formats: tall, wide and ultrawide. This was our third try at a wide stained glass workshop. Every version had an open window on the right, with nature waiting outside while pattern took the room. This time we pushed the colored light across the whole floor. Color went to 0.98, the highest we ever set it. Only at the right do the windows clear, and real foliage shows through. The trees are where the melting stops.",
           "medium": "SDXL 1.0 → Hyperspeed Melting Zone pass",
           "specs": "seed 1892 · 20 steps · cfg 5.5 · 1536×1024 · passage 0.90 · swirl 0.85 · pointillist 0.95 · facet 0.95 · color 0.98 · edge 0.90"
         },
@@ -90,7 +90,7 @@
           "file": "art/post_impressionism/postimpressionism_vangogh_frozen_lake_wide.png",
           "title": "frozen lake at dusk, ice fishermen, thin bare tree with skeletal branches on far left edge, sky swirling violently overhead, impossible aurora movement — SDXL, seed 1888",
           "year": "2025",
-          "description": "The frozen lake was the image we couldn’t leave alone. In the formats session we rendered it about thirty times: tall, five-by-four, ultrawide and wide. On the third tall version we added a bare tree at the edge, a dark vertical to steady the sky. It stayed in every version after that. This wide one came near the end of the night. The spiral finally had room to sit off-center, and the tree holds it in place.",
+          "description": "The frozen lake was the image we couldn’t leave alone. On an evening spent trying formats, we rendered it about thirty times: tall, five-by-four, ultrawide and wide. On the third tall version we added a bare tree at the edge, a dark vertical to steady the sky. It stayed in every version after that. This wide one came near the end of the night. The spiral finally had room to sit off-center, and the tree holds it in place. The question “What are all these people doing, exactly?” remains innately unanswerable.",
           "medium": "SDXL 1.0 → Hyperspeed Melting Zone pass",
           "specs": "seed 1888 · 20 steps · cfg 6.0 · 1536×1024 · passage 0.80 · swirl 0.98 · pointillist 0.80 · facet 0.85 · color 0.90 · edge 0.85"
         },
@@ -98,7 +98,7 @@
           "file": "art/post_impressionism/postimpressionism_vangogh_frozen_lake.png",
           "title": "frozen lake at dusk, ice fishermen, geometric cracks in thick ice, stars wheeling, static frozen ground vs manic swirling heavens — SDXL, seed 1888",
           "year": "2025",
-          "description": "The third batch that afternoon set still places in motion: a library, a mortuary and this frozen lake. We called it the aggressive batch and pushed swirl to 0.98, close to the limit. The question was what would hold. Here the ice held. Its cracks stayed flat and locked while the sky turned above them. The ice fishermen are the least certain things in the picture. They loosen into gestures, waiting out the weather.",
+          "description": "On the afternoon we built the Melting Zone, our pass for making forms melt, one batch set still places in motion: a library, a mortuary and this frozen lake. We called it the aggressive batch and pushed swirl to 0.98, close to the limit. The question was what would hold. Here the ice held. Its cracks stayed flat and locked while the sky turned above them. The ice fishermen are the least certain things in the picture. They loosen into gestures, waiting out the weather.",
           "medium": "SDXL 1.0 → Hyperspeed Melting Zone pass",
           "specs": "seed 1888 · 20 steps · cfg 6.0 · passage 0.80 · swirl 0.98 · pointillist 0.80 · facet 0.85 · color 0.90 · edge 0.85"
         },
@@ -106,7 +106,7 @@
           "file": "art/post_impressionism/postimpressionism_vangogh_library.png",
           "title": "grand library, towering shelves, rolling ladder, the entire room caught in swirling vortex motion, book spines becoming waves, impossible movement in still space — SDXL, seed 1889",
           "year": "2025",
-          "description": "From the same aggressive batch as the frozen lake. We wanted to know if straight lines would melt. Architecture is the hardest test, because a viewer checks the verticals first. Swirl went to 0.98 and edge ambiguity to 0.90. The shelves bent and the spines turned into marks, but the room stayed readable. A year later, when we built this museum, this image became the library tower rising over the hall.",
+          "description": "We made this in a batch we called aggressive, on the afternoon we built the Melting Zone, our pass for making forms melt. The batch set still places in motion. We wanted to know if straight lines would melt. Swirl went to 0.98 and edge ambiguity to 0.90. The shelves bent and the spines turned into marks. The ladders are the only things still standing straight. A year later, when we built this museum, this image became the library tower rising over the hall.",
           "medium": "SDXL 1.0 → Hyperspeed Melting Zone pass",
           "specs": "seed 1889 · 20 steps · cfg 6.0 · passage 0.85 · swirl 0.98 · pointillist 0.70 · facet 0.75 · color 0.90 · edge 0.90"
         }
