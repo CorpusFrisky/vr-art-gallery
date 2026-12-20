@@ -5,8 +5,8 @@
 
 export const STYLE = {
   passage_dissolution: 0.85, // shards bleed into neighbors; pattern escapes the frames
-  swirl_distortion: 0.8,     // Van Gogh flow: wobbly leads, swirling brushwork
-  pointillist_breakup: 0.9,  // Seurat dots of neighboring and complementary color
+  swirl_distortion: 0.8,     // swirling flow: wobbly leads, swirling brushwork
+  pointillist_breakup: 0.9,  // divided-color dots of neighboring and complementary color
   geometric_faceting: 0.9,   // shard count, facet sheen, multiplying leads, sacred geometry
   color_intensity: 0.95,     // saturation
   edge_ambiguity: 0.85,      // broken lead lines that don't meet

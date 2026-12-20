@@ -15,7 +15,12 @@ To add art:
 
 1. Put images (`.png .jpg .webp .gif .avif`) in a room's folder.
 2. Run `npm run manifest` (or `node scripts/build-manifest.mjs`).
-3. Edit `gallery.json` to set the gallery `title` and `artist`, each room's `name` (shown on the plaques over the archways), and each piece's `title`, `year` and `description`. If you run the script again, it keeps your edits.
+3. Edit `gallery.json` to set the gallery `title` and `artist`, each room's `name` (shown on the plaques over the archways), and each piece's label fields. If you run the script again, it keeps your edits. Each piece has these fields:
+   - `title`: prompt-style, shown on the wall label.
+   - `medium`: the model chain, such as `SDXL 1.0 → Hyperspeed Melting Zone pass`.
+   - `year`.
+   - `specs`: settings, shown in monospace.
+   - `description`: the analysis. Separate paragraphs with a blank line. It appears on the large label when you pick a piece up, and in the full-screen view's **About** panel.
 
 In the hall, the **first** artwork is the featured piece on the far wall. The rest alternate between the left and right walls, and the hall gets longer to fit them. In the cave, the paintings sit around the rock walls, with torches between them. Images larger than 2048px are downscaled in the browser.
 

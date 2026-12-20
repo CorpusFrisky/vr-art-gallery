@@ -324,7 +324,7 @@ function bookshelfTexture() {
   return tex;
 }
 
-// The open sky at the top: a Van Gogh vortex, bright at the eye.
+// The open sky at the top: a swirling impasto vortex, bright at the eye.
 function vortexSkyTexture() {
   const S = 1024, C = S / 2;
   const [c, ctx] = makeCanvas(S, S);
@@ -553,25 +553,69 @@ function textTexture(lines, { width = 1024, height = 256, bg = null } = {}) {
   return canvasTexture(c);
 }
 
-function placardTexture(art, res = 1) { // res > 1 renders a sharper copy (same layout)
+// Wall label: the title (prompt-style), the model line and the year.
+function placardTexture(art, res = 1) {
   const [c, ctx] = makeCanvas(640 * res, 400 * res);
   ctx.scale(res, res);
   ctx.fillStyle = '#f6f1e6';
   ctx.fillRect(0, 0, 640, 400);
   ctx.textBaseline = 'top';
   ctx.fillStyle = '#1b1916';
-  ctx.font = '600 44px Georgia, serif';
-  let y = 34;
-  for (const line of wrapText(ctx, art.title || 'Untitled', 572).slice(0, 2)) { ctx.fillText(line, 34, y); y += 52; }
-  if (art.year) { ctx.fillStyle = '#7a6440'; ctx.font = '28px system-ui, sans-serif'; ctx.fillText(String(art.year), 34, y + 2); y += 40; }
+  let size = 40, lines;
+  do { ctx.font = `600 ${size}px Georgia, serif`; lines = wrapText(ctx, art.title || 'Untitled', 572); size -= 2; } while (lines.length * size * 1.2 > 250 && size > 22);
+  let y = 30;
+  for (const line of lines) { ctx.fillText(line, 34, y); y += (size + 2) * 1.2; }
+  ctx.fillStyle = '#7a6440';
+  ctx.font = 'italic 24px Georgia, serif';
+  y += 8;
+  for (const line of wrapText(ctx, [art.medium, art.year].filter(Boolean).join(' · '), 572).slice(0, 2)) { ctx.fillText(line, 34, y); y += 30; }
+  return canvasTexture(c);
+}
+
+// Held label: everything, including the analysis, sized to fit.
+const HELD_W = 900, HELD_H = 1150;
+function heldPlacardTexture(art, res = 2) {
+  const [c, ctx] = makeCanvas(HELD_W * res, HELD_H * res);
+  ctx.scale(res, res);
+  const pad = 48, maxW = HELD_W - pad * 2;
+  ctx.fillStyle = '#f6f1e6';
+  ctx.fillRect(0, 0, HELD_W, HELD_H);
+  ctx.strokeStyle = 'rgba(122,100,64,0.35)';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(14, 14, HELD_W - 28, HELD_H - 28);
+  ctx.textBaseline = 'top';
+  let y = pad;
+  ctx.fillStyle = '#1b1916';
+  ctx.font = '600 40px Georgia, serif';
+  for (const line of wrapText(ctx, art.title || 'Untitled', maxW)) { ctx.fillText(line, pad, y); y += 48; }
+  y += 6;
+  ctx.fillStyle = '#7a6440';
+  ctx.font = 'italic 26px Georgia, serif';
+  for (const line of wrapText(ctx, [art.medium, art.year].filter(Boolean).join(' · '), maxW)) { ctx.fillText(line, pad, y); y += 32; }
+  if (art.specs) {
+    y += 4;
+    ctx.fillStyle = '#8c826f';
+    ctx.font = '19px ui-monospace, Menlo, monospace';
+    for (const line of wrapText(ctx, art.specs, maxW)) { ctx.fillText(line, pad, y); y += 25; }
+  }
   if (art.description) {
-    ctx.fillStyle = '#45413b'; ctx.font = '26px system-ui, sans-serif'; y += 12;
-    const lines = wrapText(ctx, art.description, 572);
-    const maxLines = Math.floor((400 - y - 20) / 34);
-    lines.slice(0, maxLines).forEach((line, i) => {
-      const last = i === maxLines - 1 && lines.length > maxLines;
-      ctx.fillText(last ? line.replace(/\s*\S*$/, '…') : line, 34, y + i * 34);
-    });
+    y += 14;
+    ctx.fillStyle = 'rgba(122,100,64,0.4)';
+    ctx.fillRect(pad, y, 120, 2);
+    y += 24;
+    // largest text size at which the whole analysis fits
+    const room = HELD_H - pad - y;
+    let size = 30, lines;
+    const layout = () => {
+      ctx.font = `${size}px Georgia, serif`;
+      const out = [];
+      for (const para of String(art.description).split(/\n\s*\n/)) out.push(...wrapText(ctx, para.trim(), maxW), '');
+      out.pop();
+      return out;
+    };
+    for (; size > 14; size -= 1) { lines = layout(); if (lines.length * size * 1.42 <= room) break; }
+    ctx.fillStyle = '#2f2a24';
+    for (const line of lines) { if (line) ctx.fillText(line, pad, y); y += line ? size * 1.42 : size * 0.7; }
   }
   return canvasTexture(c);
 }
@@ -950,14 +994,16 @@ function hangArtwork(art, { texture, aspect }, position, rotationY, { hero = fal
 
   scene.add(hideable(group));
   boundsOf(group); // measure it now, while the piece is still on the wall
+  return piece;
 }
 
 // Enlarged copy of the label that travels with a piece when you pick it up, beside its top-right edge
 function addHeldPlacard(piece, art, outerW, outerH, wallPlacard) {
-  const ph = THREE.MathUtils.clamp(outerH * 0.42, 0.5, 0.9), pw = ph * 1.6, gap = 0.12;
+  // As tall as most of the piece, so the analysis is readable beside it
+  const ph = THREE.MathUtils.clamp(outerH * 0.86, 1.2, 2.4), pw = ph * (HELD_W / HELD_H), gap = 0.14;
   const heldPlacard = new THREE.Mesh(
     new THREE.PlaneGeometry(pw, ph),
-    new THREE.MeshBasicMaterial({ map: placardTexture(art, 2.5), transparent: true, opacity: 0, toneMapped: false })
+    new THREE.MeshBasicMaterial({ map: heldPlacardTexture(art), transparent: true, opacity: 0, toneMapped: false })
   );
   heldPlacard.position.set(outerW / 2 + gap + pw / 2, outerH / 2 - ph / 2, 0.07);
   heldPlacard.visible = false;
@@ -1039,6 +1085,7 @@ function hangCavePainting(art, { texture, aspect }, anchor, paintingMaterial) {
   addFlashlightButton(piece, w, h);
   scene.add(hideable(group));
   boundsOf(group);
+  return piece;
 }
 
 // ---------- Build gallery ----------
@@ -1093,7 +1140,7 @@ async function buildGallery() {
     addToMap(cave.map);
     for (const a of caveArt) artRoom.set(a.file, caveRoom.name || 'The Cave');
     cavePlacements = caveArt.map((art, i) => async () => {
-      hangCavePainting(art, await loadArt(art.file), cave.anchors[i], cave.paintingMaterial);
+      hangCavePainting(art, await loadArt(art.file), cave.anchors[i], cave.paintingMaterial).userData.order = 1000 + i;
     });
   }
   console.info(`Rooms generated in ${Math.round(performance.now() - t0)}ms`);
@@ -1121,7 +1168,7 @@ async function buildGallery() {
   await Promise.all(placements.map(async (p, i) => {
     try {
       const img = demo ? demoArt(i) : await loadArt(p.art.file);
-      hangArtwork(p.art, img, p.pos, p.rot, { hero: p.hero });
+      hangArtwork(p.art, img, p.pos, p.rot, { hero: p.hero }).userData.order = i;
     } catch (err) {
       console.warn(`Failed to load ${p.art.file}`, err);
     }
@@ -1557,6 +1604,19 @@ function openViewer(piece) {
   viewerCaption.replaceChildren(Object.assign(document.createElement('span'), {
     textContent: [art.title, art.year].filter(Boolean).join(' · '),
   }));
+  // About this piece: title, model, settings and the analysis
+  const about = document.getElementById('viewer-about');
+  const el = (tag, cls, text) => Object.assign(document.createElement(tag), { className: cls, textContent: text });
+  about.replaceChildren(
+    el('h3', '', art.title || 'Untitled'),
+    ...(art.medium || art.year ? [el('p', 'medium', [art.medium, art.year].filter(Boolean).join(' · '))] : []),
+    ...(art.specs ? [el('p', 'specs', art.specs)] : []),
+    Object.assign(document.createElement('div'), { className: 'text' }),
+  );
+  about.lastChild.append(...String(art.description || '').split(/\n\s*\n/).filter(Boolean).map((t) => el('p', '', t.trim())));
+  const hasAbout = !!(art.description || art.specs || art.medium);
+  document.getElementById('viewer-about-toggle').hidden = !hasAbout;
+  viewer.classList.toggle('show-about', hasAbout && window.innerWidth > 900);
   viewerOpen = true;
   viewer.hidden = false;
   resetZoom();
@@ -1580,6 +1640,12 @@ function resumePointer() {
   }, 500);
 }
 document.getElementById('viewer-back').addEventListener('click', closeViewer);
+document.getElementById('viewer-about-toggle').addEventListener('click', () => {
+  viewer.classList.toggle('show-about');
+  applyZoom();
+});
+document.getElementById('viewer-about').addEventListener('pointerdown', (e) => e.stopPropagation()); // scrolling it isn't panning
+document.getElementById('viewer-about').addEventListener('wheel', (e) => e.stopPropagation());
 window.addEventListener('keydown', (e) => {
   if (!viewerOpen) return;
   if (e.key === 'Escape' || e.key === 'Backspace') { e.preventDefault(); closeViewer(); }
@@ -1624,7 +1690,7 @@ viewer.addEventListener('wheel', (e) => {
 }, { passive: false });
 
 viewer.addEventListener('pointerdown', (e) => {
-  if (e.target.closest('button')) return;
+  if (e.target.closest('button, #viewer-about')) return;
   zoomPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   viewer.setPointerCapture(e.pointerId);
   if (zoomPointers.size === 2) {
@@ -1691,7 +1757,7 @@ function updateHUD() {
   if (art) {
     infoTitle.textContent = art.title || 'Untitled';
     infoYear.textContent = art.year || '';
-    infoDesc.textContent = art.description || '';
+    infoDesc.textContent = art.medium || ''; // the full analysis is on the label you see when you pick it up
   }
   info.classList.toggle('show', !!art);
 }
@@ -1739,7 +1805,7 @@ const mapTip = document.getElementById('map-tip');
 let mapOpen = false, mapView = null;
 
 function artOnMap() {
-  const pieces = [...new Set(paintings.map((m) => m.userData.piece))];
+  const pieces = [...new Set(paintings.map((m) => m.userData.piece))].sort((a, b) => (a.userData.order ?? 0) - (b.userData.order ?? 0));
   return pieces.map((piece, i) => {
     const u = piece.userData;
     u.homeParent.updateWorldMatrix(true, false);
