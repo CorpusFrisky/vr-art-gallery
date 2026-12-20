@@ -111,6 +111,69 @@
           "specs": "seed 1889 · 20 steps · cfg 6.0 · passage 0.85 · swirl 0.98 · pointillist 0.70 · facet 0.75 · color 0.90 · edge 0.90"
         }
       ]
+    },
+    {
+      "folder": "byzantine",
+      "name": "Part 3 · Byzantine Mosaics ↔ Early Diffusion",
+      "style": "byzantine",
+      "artworks": [
+        {
+          "file": "art/byzantine/byzantine_10steps.png",
+          "title": "Christ Pantocrator Byzantine icon, gold halo, frontal portrait, large eyes, blessing hand gesture — Stable Diffusion 1.5, 10 steps",
+          "year": "2025",
+          "description": "Made on the project’s first full day, the afternoon we built the Early Diffusion era, our pass for the soft, undercooked look of 2021 and 2022. The question was how few steps the model could take and still arrive at an icon. Ten was the answer. The face settled first. The hand never quite did. The halo is ringed with dark squares that read as letters from far away.",
+          "medium": "Stable Diffusion 1.5 → Hyperspeed Early Diffusion pass",
+          "specs": "512×512 · 10 inference steps · tessellation, gold void, color bleeding, glimmer"
+        },
+        {
+          "file": "art/byzantine/byzantine_fp32_1.png",
+          "title": "Christ Pantocrator Byzantine icon, gold halo, frontal portrait, large eyes, Greek inscriptions IC XC — Stable Diffusion 1.5, full precision, 768×768",
+          "year": "2025",
+          "description": "Made minutes after a bug. At 768 pixels, the half-precision math on our laptop turned every image into a brown cloud. We switched to full precision, and this was the first picture to come back whole. The gold is flat and warm. The book is a mosaic of its own, tiles inside tiles. The hand holding it is small and pale, an afterthought.",
+          "medium": "Stable Diffusion 1.5 → Hyperspeed Early Diffusion pass",
+          "specs": "768×768 · fp32 · the first image after the fp16 fix"
+        },
+        {
+          "file": "art/byzantine/pantocrator_enhanced.png",
+          "title": "Christ Pantocrator Byzantine icon, gold halo, frontal portrait, large eyes, blessing hand gesture, Greek inscriptions IC XC — Stable Diffusion 1.5, intensity 0.6, every effect on",
+          "year": "2025",
+          "description": "Our first renders looked too clean, so we added the failures we remembered from early diffusion. Faces surface in the gold. Halos bleed into hair. Edges vibrate. One eye sits a little higher than the other. Letters almost form. Fingers multiply. This was the first portrait with all of them switched on at once. Our guide still lists it as one of the best results, and calls it creepy.",
+          "medium": "Stable Diffusion 1.5 → Hyperspeed Early Diffusion pass",
+          "specs": "512×768 · intensity 0.6 · 15 steps · hallucination, halo bleed, edge fizz, eye drift, almost-text, finger ambiguity"
+        },
+        {
+          "file": "art/byzantine/pantocrator_almost_text_boosted.png",
+          "title": "Christ Pantocrator Byzantine icon, gold halo, frontal portrait, large eyes, Greek inscriptions IC XC — Stable Diffusion 1.5, almost-text alone",
+          "year": "2025",
+          "description": "Once the effects existed, they were too faint to see, so we boosted them and tested each one alone. This is the almost-text test. Every other failure is off, and the letters are turned up. They gather around the halo, where an icon would carry its name, and never become words. A year later, when we built this room, the same idea went into the bands of lettering near the ceiling.",
+          "medium": "Stable Diffusion 1.5 → Hyperspeed Early Diffusion pass",
+          "specs": "512×512 · almost-text boosted · every other effect off"
+        },
+        {
+          "file": "art/byzantine/pantocrator_hall03_finger_seed2024.png",
+          "title": "Christ Pantocrator Byzantine icon, gold halo, frontal portrait, large eyes, blessing hand gesture — Stable Diffusion 1.5, seed 2024, hallucination 0.3, fingers 0.8",
+          "year": "2025",
+          "description": "From the round of single-effect tests. We paired the two that worked best together: faces surfacing in the gold, kept low at 0.3, and wrong fingers, pushed to 0.8. The blessing hand has more fingers than it should, and each one is carefully drawn. The gold behind the head is busy with shapes that never quite become faces.",
+          "medium": "Stable Diffusion 1.5 → Hyperspeed Early Diffusion pass",
+          "specs": "512×512 · seed 2024 · background hallucination 0.3 · finger ambiguity 0.8"
+        },
+        {
+          "file": "art/byzantine/byzantine_earlygan_768.png",
+          "title": "Byzantine mosaic medallion, cross at the center, blue and gold tesserae — Stable Diffusion 1.5, 768×768",
+          "year": "2025",
+          "description": "An early test at 768 pixels: a blue field, a gold ring, a cross in a medallion and tiled corners. Two hours later we fed it back in as a template, because the model couldn’t hold a centered, symmetric design on its own. It hangs across from what it became.",
+          "medium": "Stable Diffusion 1.5 → Hyperspeed Early Diffusion pass",
+          "specs": "768×768 · later the template for img2img"
+        },
+        {
+          "file": "art/byzantine/mandala_img2img_s075_ef10_at10.png",
+          "title": "Byzantine mosaic mandala, geometric patterns, tessellated ornament, pale cream and white, gold and blue — Stable Diffusion 1.5 img2img, strength 0.75, seed 2024",
+          "year": "2025",
+          "description": "The last image of the day, made with what our guide calls the breakthrough. Our mandalas kept collapsing into tangled spaghetti. The fix was img2img: start from an existing picture instead of noise. We started from the medallion that hangs across from this one, kept a quarter of its structure, and turned edge fizz and almost-text all the way up. The cross is gone. A gold diamond holds the center instead.",
+          "medium": "Stable Diffusion 1.5 → Hyperspeed Early Diffusion pass",
+          "specs": "img2img from the 768×768 medallion · strength 0.75 · edge fizz 1.0 · almost-text 1.0 · hallucination 0"
+        }
+      ]
     }
   ]
 }
