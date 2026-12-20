@@ -542,10 +542,11 @@ function textTexture(lines, { width = 1024, height = 256, bg = null } = {}) {
   return canvasTexture(c);
 }
 
-function placardTexture(art) {
-  const [c, ctx] = makeCanvas(640, 400);
+function placardTexture(art, res = 1) { // res > 1 renders a sharper copy (same layout)
+  const [c, ctx] = makeCanvas(640 * res, 400 * res);
+  ctx.scale(res, res);
   ctx.fillStyle = '#f6f1e6';
-  ctx.fillRect(0, 0, c.width, c.height);
+  ctx.fillRect(0, 0, 640, 400);
   ctx.textBaseline = 'top';
   ctx.fillStyle = '#1b1916';
   ctx.font = '600 44px Georgia, serif';
@@ -555,7 +556,7 @@ function placardTexture(art) {
   if (art.description) {
     ctx.fillStyle = '#45413b'; ctx.font = '26px system-ui, sans-serif'; y += 12;
     const lines = wrapText(ctx, art.description, 572);
-    const maxLines = Math.floor((c.height - y - 20) / 34);
+    const maxLines = Math.floor((400 - y - 20) / 34);
     lines.slice(0, maxLines).forEach((line, i) => {
       const last = i === maxLines - 1 && lines.length > maxLines;
       ctx.fillText(last ? line.replace(/\s*\S*$/, '…') : line, 34, y + i * 34);
@@ -863,26 +864,50 @@ function hangArtwork(art, { texture, aspect }, position, rotationY, { hero = fal
   let h = maxH, w = h * aspect;
   if (w > maxW) { w = maxW; h = w / aspect; }
 
+  // The piece (frame + mat + image) is its own group so it can float off the wall.
   const border = 0.08, matBorder = Math.min(w, h) * 0.06;
-  const frame = new THREE.Mesh(new THREE.BoxGeometry(w + 2 * (matBorder + border), h + 2 * (matBorder + border), 0.06), frameMat);
-  frame.position.set(0, ART_Y, 0.03);
-  group.add(frame);
-  const mat = new THREE.Mesh(new THREE.PlaneGeometry(w + 2 * matBorder, h + 2 * matBorder), matMat);
-  mat.position.set(0, ART_Y, 0.061);
-  group.add(mat);
+  const outerW = w + 2 * (matBorder + border), outerH = h + 2 * (matBorder + border);
+  const piece = new THREE.Group();
+  piece.position.set(0, ART_Y, 0);
+  group.add(piece);
+
+  const frame = new THREE.Mesh(new THREE.BoxGeometry(outerW, outerH, 0.06), frameMat.clone());
+  frame.position.z = 0.03;
+  piece.add(frame);
+  const mat = new THREE.Mesh(new THREE.PlaneGeometry(w + 2 * matBorder, h + 2 * matBorder), matMat.clone());
+  mat.position.z = 0.061;
+  piece.add(mat);
 
   const canvasMesh = new THREE.Mesh(
     new THREE.PlaneGeometry(w, h),
     new THREE.MeshBasicMaterial({ map: texture, toneMapped: false })
   );
-  canvasMesh.position.set(0, ART_Y, 0.063);
-  canvasMesh.userData.art = art;
-  group.add(canvasMesh);
-  paintings.push(canvasMesh);
+  canvasMesh.position.z = 0.063;
+  piece.add(canvasMesh);
+
+  piece.userData = {
+    art, image: texture.image, state: 'wall', size: { w: outerW, h: outerH },
+    homeParent: group, homePos: piece.position.clone(), homeQuat: piece.quaternion.clone(),
+  };
+  for (const m of [canvasMesh, frame]) {
+    m.userData = { art, piece };
+    paintings.push(m); // look-at info + click targets
+  }
 
   const placard = new THREE.Mesh(new THREE.PlaneGeometry(0.4, 0.25), new THREE.MeshBasicMaterial({ map: placardTexture(art) }));
   placard.position.set(w / 2 + matBorder + border + 0.32, 1.3, 0.01);
   group.add(placard);
+
+  // Enlarged copy that travels with the piece when you pick it up, beside its top-right edge
+  const ph = THREE.MathUtils.clamp(outerH * 0.42, 0.5, 0.9), pw = ph * 1.6, gap = 0.12;
+  const heldPlacard = new THREE.Mesh(
+    new THREE.PlaneGeometry(pw, ph),
+    new THREE.MeshBasicMaterial({ map: placardTexture(art, 2.5), transparent: true, opacity: 0, toneMapped: false })
+  );
+  heldPlacard.position.set(outerW / 2 + gap + pw / 2, outerH / 2 - ph / 2, 0.07);
+  heldPlacard.visible = false;
+  piece.add(heldPlacard);
+  Object.assign(piece.userData, { wallPlacard: placard, heldPlacard, extra: gap + pw });
 
   scene.add(group);
 }
@@ -964,7 +989,7 @@ document.getElementById('enter').addEventListener('click', () => {
 });
 controls.addEventListener('lock', () => { overlay.classList.add('hidden'); document.body.classList.add('exploring'); });
 controls.addEventListener('unlock', () => {
-  if (!renderer.xr.isPresenting) overlay.classList.remove('hidden');
+  if (!renderer.xr.isPresenting && !viewerOpen) overlay.classList.remove('hidden');
   document.body.classList.remove('exploring');
 });
 
@@ -1018,8 +1043,17 @@ for (let i = 0; i < 2; i++) {
   controller.userData.target = null;
   controller.addEventListener('connected', (e) => { controller.userData.source = e.data; });
   controller.addEventListener('disconnected', () => { controller.userData.source = null; });
-  controller.addEventListener('selectstart', () => { controller.userData.aiming = true; });
+  controller.addEventListener('selectstart', () => {
+    // Pointing at a piece? Pull it into your hand. Otherwise aim a teleport.
+    tmpMatrix.identity().extractRotation(controller.matrixWorld);
+    grabRay.ray.origin.setFromMatrixPosition(controller.matrixWorld);
+    grabRay.ray.direction.set(0, 0, -1).applyMatrix4(tmpMatrix);
+    const piece = pieceAt(grabRay);
+    if (piece) { grab(piece, controller); return; }
+    controller.userData.aiming = true;
+  });
   controller.addEventListener('selectend', () => {
+    if (held && held.userData.controller === controller) { release(); return; }
     controller.userData.aiming = false;
     const target = controller.userData.target;
     if (target) {
@@ -1075,13 +1109,211 @@ function updateVR() {
 }
 
 renderer.xr.addEventListener('sessionstart', () => {
+  release();
   overlay.classList.add('hidden');
   if (controls.isLocked) controls.unlock();
 });
 renderer.xr.addEventListener('sessionend', () => {
+  release();
   camera.position.set(0, EYE, 0);
   rig.rotation.set(0, 0, 0);
   overlay.classList.remove('hidden');
+});
+
+// ---------- Holding artwork ----------
+// Click/tap a piece (desktop, phone) and it floats off the wall to just in front of you,
+// sized to fill your view; click again to send it back. In VR, point at a piece and hold
+// the trigger: it floats into your hand until you let go.
+const GRAB_RANGE = 9;
+
+// Focus mode: while you hold a piece, the gallery dims around it. A dark shell around your
+// head darkens everything, and the lifted piece is drawn after the shell so it stays bright.
+const FOCUS_DIM = 0.55;      // how dark the room gets (0 = off, 1 = black)
+const HELD_ON_TOP = false;   // true = the held piece also draws over anything in front of it (no clipping)
+const focusShell = new THREE.Mesh(
+  new THREE.SphereGeometry(0.2, 24, 16),
+  new THREE.MeshBasicMaterial({ color: 0x0d0b09, side: THREE.BackSide, transparent: true, opacity: 0, depthTest: false, depthWrite: false, fog: false })
+);
+focusShell.renderOrder = 998;
+focusShell.visible = false;
+focusShell.frustumCulled = false;
+camera.add(focusShell);
+
+function liftIntoFocus(piece, lifted) {
+  piece.traverse((m) => {
+    if (!m.isMesh || m === piece.userData.heldPlacard) return;
+    m.renderOrder = lifted ? 999 : 0;
+    m.material.transparent = lifted; // moves it into the pass drawn after the shell
+    m.material.depthTest = !(lifted && HELD_ON_TOP);
+  });
+  piece.userData.heldPlacard.renderOrder = lifted ? 999 : 0;
+  piece.userData.heldPlacard.material.depthTest = !(lifted && HELD_ON_TOP);
+}
+const floating = new Set(); // pieces off the wall (held or drifting home)
+let held = null;            // the piece currently held
+let holdZoom = 1;           // desktop/phone: scroll to bring it closer or push it away
+const grabRay = new THREE.Raycaster();
+grabRay.far = GRAB_RANGE;
+
+function pieceAt(ray) {
+  return ray.intersectObjects(paintings, false)[0]?.object.userData.piece || null;
+}
+
+function grab(piece, controller = null) {
+  if (held && held !== piece) release(held);
+  const u = piece.userData;
+  if (u.state === 'wall') {
+    scene.attach(piece); // keep its world pose, leave the wall
+    u.wallPlacard.visible = false; // the label comes along, enlarged
+    u.heldPlacard.visible = true;
+    liftIntoFocus(piece, true);
+  }
+  u.state = 'held';
+  u.controller = controller;
+  // Desktop/phone: it floats to a fixed spot in front of where you were looking,
+  // and stays there, so you can look away (and click elsewhere to put it back).
+  u.anchorPos = camera.getWorldPosition(new THREE.Vector3());
+  u.anchorQuat = camera.getWorldQuaternion(new THREE.Quaternion());
+  held = piece;
+  holdZoom = 1;
+  floating.add(piece);
+  document.body.classList.add('holding');
+}
+
+function release(piece = held) {
+  if (!piece) return;
+  piece.userData.state = 'returning';
+  piece.userData.controller = null;
+  if (held === piece) held = null;
+  document.body.classList.remove('holding');
+}
+
+// How far away a piece should float so it fills most of the screen.
+function viewDistance(size) {
+  const v = THREE.MathUtils.degToRad(camera.fov) / 2;
+  const h = Math.atan(Math.tan(v) * camera.aspect);
+  return Math.max(0.6, (size.h / 2) / Math.tan(v) / 0.8, (size.w / 2) / Math.tan(h) / 0.8);
+}
+
+const tPos = new THREE.Vector3(), tQuat = new THREE.Quaternion(), tmpQ = new THREE.Quaternion();
+const camPos = new THREE.Vector3(), camQuat = new THREE.Quaternion(), wobble = new THREE.Euler();
+function updateFloating(dt, time) {
+  const k = 1 - Math.exp(-dt * 7); // smooth, slightly floaty follow
+  const fm = focusShell.material;
+  fm.opacity = THREE.MathUtils.lerp(fm.opacity, held ? FOCUS_DIM : 0, 1 - Math.exp(-dt * 4));
+  focusShell.visible = fm.opacity > 0.005;
+  for (const piece of floating) {
+    const u = piece.userData;
+    let scale = 1;
+    if (u.state === 'held' && u.controller) {
+      // VR: in your hand, a little in front of the controller, scaled down to holdable size
+      const c = u.controller;
+      c.getWorldPosition(tPos);
+      c.getWorldQuaternion(tQuat);
+      scale = Math.min(1, 1.1 / Math.max(u.size.w + u.extra, u.size.h));
+      tPos.add(new THREE.Vector3((-u.extra / 2) * scale, 0.05, -0.3).applyQuaternion(tQuat));
+    } else if (u.state === 'held') {
+      // Desktop/phone: hovering where you first looked at it, gently bobbing
+      const span = { w: u.size.w + u.extra, h: u.size.h }; // piece + label side by side
+      tPos.set(-u.extra / 2, Math.sin(time * 1.3) * 0.015, -viewDistance(span) * holdZoom).applyQuaternion(u.anchorQuat).add(u.anchorPos);
+      wobble.set(Math.sin(time * 0.9) * 0.025, Math.sin(time * 0.7) * 0.035, 0);
+      tQuat.copy(u.anchorQuat).multiply(tmpQ.setFromEuler(wobble));
+      // Walk away from where you picked it up and it goes home on its own
+      if (camera.getWorldPosition(camPos).distanceTo(u.anchorPos) > 6) release(piece);
+    } else {
+      // Drifting back to its spot on the wall
+      u.homeParent.updateWorldMatrix(true, false);
+      tPos.copy(u.homePos).applyMatrix4(u.homeParent.matrixWorld);
+      u.homeParent.getWorldQuaternion(tQuat).multiply(u.homeQuat);
+    }
+    piece.position.lerp(tPos, k);
+    piece.quaternion.slerp(tQuat, k);
+    piece.scale.setScalar(THREE.MathUtils.lerp(piece.scale.x, scale, k));
+    const pm = u.heldPlacard.material;
+    pm.opacity = THREE.MathUtils.lerp(pm.opacity, u.state === 'held' ? 1 : 0, Math.min(1, k * 1.5));
+    if (u.state === 'returning' && piece.position.distanceTo(tPos) < 0.004 && piece.quaternion.angleTo(tQuat) < 0.004) {
+      u.homeParent.attach(piece); // back on the wall, exactly where it was
+      piece.position.copy(u.homePos);
+      piece.quaternion.copy(u.homeQuat);
+      piece.scale.setScalar(1);
+      u.heldPlacard.visible = false;
+      u.heldPlacard.material.opacity = 0;
+      u.wallPlacard.visible = true;
+      liftIntoFocus(piece, false);
+      u.state = 'wall';
+      floating.delete(piece);
+    }
+  }
+}
+
+// Desktop: click while exploring (the pointer is locked, so aim with the crosshair)
+document.addEventListener('mousedown', (e) => {
+  if (!controls.isLocked) return;
+  if (e.button === 2) { release(); return; } // right-click: put it back
+  if (e.button !== 0) return;
+  grabRay.setFromCamera(new THREE.Vector2(0, 0), camera);
+  const piece = pieceAt(grabRay);
+  if (held) { if (piece === held) openViewer(held); else release(); return; }
+  if (piece) grab(piece);
+});
+document.addEventListener('contextmenu', (e) => { if (controls.isLocked || held) e.preventDefault(); });
+window.addEventListener('wheel', (e) => {
+  if (held && !held.userData.controller) holdZoom = THREE.MathUtils.clamp(holdZoom * (1 + e.deltaY * 0.001), 0.45, 2);
+}, { passive: true });
+
+// Phone: a quick tap (not a drag) picks up or puts back
+let tapStart = null;
+renderer.domElement.addEventListener('touchstart', (e) => {
+  const t = e.touches[0];
+  tapStart = e.touches.length === 1 ? { x: t.clientX, y: t.clientY, time: performance.now() } : null;
+}, { passive: true });
+renderer.domElement.addEventListener('touchend', (e) => {
+  const t = e.changedTouches[0];
+  if (!tapStart || !document.body.classList.contains('exploring')) return;
+  const moved = Math.hypot(t.clientX - tapStart.x, t.clientY - tapStart.y);
+  if (moved > 10 || performance.now() - tapStart.time > 350) return;
+  const ndc = new THREE.Vector2((t.clientX / window.innerWidth) * 2 - 1, -(t.clientY / window.innerHeight) * 2 + 1);
+  grabRay.setFromCamera(ndc, camera);
+  const piece = pieceAt(grabRay);
+  if (held) { if (piece === held) openViewer(held); else release(); return; }
+  if (piece) grab(piece);
+});
+
+// ---------- Full-screen still view ----------
+// From the held view, click/tap the picture to see it flat and full screen; Back returns.
+const viewer = document.getElementById('viewer');
+const viewerImg = document.getElementById('viewer-img');
+const viewerCaption = document.getElementById('viewer-caption');
+let viewerOpen = false;
+document.getElementById('hint').textContent = isTouch
+  ? 'Tap the picture for full screen · tap anywhere else to put it back'
+  : 'Click the picture for full screen · look away and click, or right-click, to put it back · scroll to zoom';
+
+function openViewer(piece) {
+  const { art, image } = piece.userData;
+  viewerImg.src = art.file ? encodeURI(art.file) : image.toDataURL(); // original file, full resolution
+  viewerImg.alt = art.title || 'Artwork';
+  viewerCaption.textContent = [art.title, art.year].filter(Boolean).join(' · ');
+  viewerOpen = true;
+  viewer.hidden = false;
+  if (controls.isLocked) controls.unlock(); // free the mouse so Back can be clicked
+}
+
+function closeViewer() {
+  if (!viewerOpen) return;
+  viewerOpen = false;
+  viewer.hidden = true;
+  if (isTouch) return;
+  // Back to the held view: grab the mouse again. If the browser refuses (e.g. after Esc),
+  // fall back to the start screen, whose button resumes.
+  try { document.body.requestPointerLock()?.catch?.(() => {}); } catch { /* ignore */ }
+  setTimeout(() => {
+    if (!controls.isLocked && !viewerOpen && !renderer.xr.isPresenting) overlay.classList.remove('hidden');
+  }, 500);
+}
+document.getElementById('viewer-back').addEventListener('click', closeViewer);
+window.addEventListener('keydown', (e) => {
+  if (viewerOpen && (e.key === 'Escape' || e.key === 'Backspace')) { e.preventDefault(); closeViewer(); }
 });
 
 // ---------- Info HUD ----------
@@ -1089,15 +1321,18 @@ const info = document.getElementById('info');
 const infoTitle = document.getElementById('info-title');
 const infoYear = document.getElementById('info-year');
 const infoDesc = document.getElementById('info-desc');
+const crosshair = document.getElementById('crosshair');
 const raycaster = new THREE.Raycaster();
-raycaster.far = 7;
+raycaster.far = GRAB_RANGE;
 const center = new THREE.Vector2(0, 0);
 let shownArt = null, frame = 0;
 
 function updateHUD() {
   if (++frame % 6) return;
   raycaster.setFromCamera(center, camera);
-  const art = raycaster.intersectObjects(paintings, false)[0]?.object.userData.art || null;
+  const hit = raycaster.intersectObjects(paintings, false)[0];
+  const art = held ? null : hit?.object.userData.art || null; // while holding, the floating label shows it
+  crosshair.classList.toggle('can-grab', held ? hit?.object.userData.piece === held : !!hit);
   if (art === shownArt) return;
   shownArt = art;
   if (art) {
@@ -1138,6 +1373,7 @@ renderer.setAnimationLoop(() => {
     updateWalk(dt);
     updateHUD();
   }
+  updateFloating(dt, clock.elapsedTime);
   renderer.render(scene, camera);
 });
 

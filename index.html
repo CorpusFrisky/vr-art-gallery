@@ -30,7 +30,25 @@
 
     #crosshair { position: fixed; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px;
       border-radius: 50%; background: rgba(30,30,30,0.6); box-shadow: 0 0 0 1.5px rgba(255,255,255,0.8);
-      pointer-events: none; z-index: 5; }
+      pointer-events: none; z-index: 5; transition: all 0.15s; }
+    #crosshair.can-grab { width: 22px; height: 22px; margin: -11px 0 0 -11px; background: transparent;
+      border: 2px solid rgba(255,255,255,0.9); box-shadow: 0 0 0 1.5px rgba(30,30,30,0.5); }
+    #hint { position: fixed; top: 16px; left: 50%; transform: translateX(-50%); max-width: calc(100% - 32px);
+      background: var(--panel); border-radius: 999px; padding: 8px 16px; font-size: 13px; color: var(--muted);
+      text-align: center; pointer-events: none; display: none; z-index: 5; box-shadow: 0 4px 16px rgba(0,0,0,0.08); }
+    body.holding.exploring #hint { display: block; }
+
+    /* Full-screen still view of a piece */
+    #viewer { position: fixed; inset: 0; z-index: 30; background: #0d0c0b; display: grid; place-items: center; }
+    #viewer[hidden] { display: none; }
+    #viewer img { max-width: calc(100vw - 32px); max-height: calc(100vh - 120px); object-fit: contain;
+      box-shadow: 0 12px 48px rgba(0,0,0,0.6); }
+    #viewer-back { position: absolute; top: 14px; left: 14px; font: inherit; font-size: 15px; padding: 10px 18px;
+      border-radius: 999px; border: 1px solid rgba(255,255,255,0.3); background: rgba(255,255,255,0.08);
+      color: #f4efe6; cursor: pointer; }
+    #viewer-back:hover { background: rgba(255,255,255,0.16); }
+    #viewer-caption { position: absolute; bottom: 18px; left: 16px; right: 16px; text-align: center;
+      color: #cfc7ba; font-family: Georgia, serif; font-size: 16px; }
     #info { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); width: min(560px, calc(100% - 32px));
       background: var(--panel); border: 1px solid rgba(0,0,0,0.08); border-radius: 12px; padding: 14px 18px;
       box-shadow: 0 6px 24px rgba(0,0,0,0.08);
@@ -67,14 +85,20 @@
       <button id="enter">Enter gallery</button>
       <div class="help desktop-only">
         <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> walk &nbsp;·&nbsp; mouse to look &nbsp;·&nbsp; <kbd>Shift</kbd> run &nbsp;·&nbsp; <kbd>Esc</kbd> pause<br />
-        Look at a piece to see its details.
+        <b>Click a piece</b> to bring it to you (scroll to move it nearer or farther). It hovers where you found it: click the picture for a full-screen view, or look away and click (or right-click) to send it back.
       </div>
-      <div class="help touch-only">Drag to look around. Hold the arrows to walk.</div>
-      <div class="help">Have a headset? Use the <b>Enter VR</b> button below. Point and pull the trigger to teleport, and flick the thumbstick to turn.</div>
+      <div class="help touch-only">Drag to look around. Hold the arrows to walk.<br /><b>Tap a piece</b> to bring it to you. Tap the picture again for full screen, or tap elsewhere to send it back.</div>
+      <div class="help">Have a headset? Use the <b>Enter VR</b> button below. <b>Point at a piece and hold the trigger</b> to hold it in your hand. Point at the floor and pull the trigger to teleport, and flick the thumbstick to turn.</div>
     </div>
   </div>
 
   <div id="crosshair"></div>
+  <div id="hint"></div>
+  <div id="viewer" hidden>
+    <button id="viewer-back">← Back</button>
+    <img id="viewer-img" alt="" />
+    <div id="viewer-caption"></div>
+  </div>
   <div id="info"><h2 id="info-title"></h2><div class="year" id="info-year"></div><p id="info-desc"></p></div>
   <div id="touch-controls">
     <button id="walk-fwd" aria-label="Walk forward">▲</button>
