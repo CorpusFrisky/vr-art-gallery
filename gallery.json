@@ -1,48 +1,92 @@
 {
   "title": "The Gallery",
   "artist": "",
-  "artworks": [
+  "rooms": [
     {
-      "file": "art/postimpressionism_conflict_chess.png",
-      "title": "Postimpressionism Conflict Chess",
-      "year": "",
-      "description": ""
+      "folder": "cave",
+      "name": "Part 1 · Cave Paintings ↔ DeepDream",
+      "style": "cave",
+      "artworks": [
+        {
+          "file": "art/cave/cave_beasts_from_sides.png",
+          "title": "Cave Beasts From Sides",
+          "year": "",
+          "description": ""
+        },
+        {
+          "file": "art/cave/cave_large_herd_ochre.png",
+          "title": "Cave Large Herd Ochre",
+          "year": "",
+          "description": ""
+        },
+        {
+          "file": "art/cave/cave_menagerie_2.png",
+          "title": "Cave Menagerie 2",
+          "year": "",
+          "description": ""
+        },
+        {
+          "file": "art/cave/cave_menagerie_large.png",
+          "title": "Cave Menagerie Large",
+          "year": "",
+          "description": ""
+        },
+        {
+          "file": "art/cave/cave_menagerie.png",
+          "title": "Cave Menagerie",
+          "year": "",
+          "description": ""
+        }
+      ]
     },
     {
-      "file": "art/postimpressionism_pattern_stained_glass.png",
-      "title": "Postimpressionism Pattern Stained Glass",
-      "year": "",
-      "description": ""
-    },
-    {
-      "file": "art/postimpressionism_pattern_tile_factory.png",
-      "title": "Postimpressionism Pattern Tile Factory",
-      "year": "",
-      "description": ""
-    },
-    {
-      "file": "art/postimpressionism_stained_glass_wide_window_v3.png",
-      "title": "Postimpressionism Stained Glass Wide Window V3",
-      "year": "",
-      "description": ""
-    },
-    {
-      "file": "art/postimpressionism_vangogh_frozen_lake_wide.png",
-      "title": "Postimpressionism Vangogh Frozen Lake Wide",
-      "year": "",
-      "description": ""
-    },
-    {
-      "file": "art/postimpressionism_vangogh_frozen_lake.png",
-      "title": "Postimpressionism Vangogh Frozen Lake",
-      "year": "",
-      "description": ""
-    },
-    {
-      "file": "art/postimpressionism_vangogh_library.png",
-      "title": "Postimpressionism Vangogh Library",
-      "year": "",
-      "description": ""
+      "folder": "post_impressionism",
+      "name": "Part 9 · Post-Impressionism ↔ The Melting Zone",
+      "style": "melting-glass",
+      "artworks": [
+        {
+          "file": "art/post_impressionism/postimpressionism_conflict_chess.png",
+          "title": "Postimpressionism Conflict Chess",
+          "year": "",
+          "description": ""
+        },
+        {
+          "file": "art/post_impressionism/postimpressionism_pattern_stained_glass.png",
+          "title": "Postimpressionism Pattern Stained Glass",
+          "year": "",
+          "description": ""
+        },
+        {
+          "file": "art/post_impressionism/postimpressionism_pattern_tile_factory.png",
+          "title": "Postimpressionism Pattern Tile Factory",
+          "year": "",
+          "description": ""
+        },
+        {
+          "file": "art/post_impressionism/postimpressionism_stained_glass_wide_window_v3.png",
+          "title": "Postimpressionism Stained Glass Wide Window V3",
+          "year": "",
+          "description": ""
+        },
+        {
+          "file": "art/post_impressionism/postimpressionism_vangogh_frozen_lake_wide.png",
+          "title": "Postimpressionism Vangogh Frozen Lake Wide",
+          "year": "",
+          "description": ""
+        },
+        {
+          "file": "art/post_impressionism/postimpressionism_vangogh_frozen_lake.png",
+          "title": "Postimpressionism Vangogh Frozen Lake",
+          "year": "",
+          "description": ""
+        },
+        {
+          "file": "art/post_impressionism/postimpressionism_vangogh_library.png",
+          "title": "Postimpressionism Vangogh Library",
+          "year": "",
+          "description": ""
+        }
+      ]
     }
   ]
 }

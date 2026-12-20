@@ -6,30 +6,18 @@ A virtual gallery hall for your artwork. It works in a desktop browser, on a pho
 
 ## Add your art
 
-1. Put images (`.png .jpg .webp .gif .avif`) in `art/`.
+Each folder in `art/` is a room:
+
+- `art/post_impressionism/` is the main stained-glass hall.
+- `art/cave/` is the cave, reached through the archway in the hall's entrance wall. Any folder with "cave" in its name gets the cave style.
+
+To add art:
+
+1. Put images (`.png .jpg .webp .gif .avif`) in a room's folder.
 2. Run `npm run manifest` (or `node scripts/build-manifest.mjs`).
-3. Edit `gallery.json` to set the gallery `title` and `artist`, and each piece's `title`, `year` and `description`. If you run the script again, it keeps your edits.
+3. Edit `gallery.json` to set the gallery `title` and `artist`, each room's `name` (shown on the plaque over the archway), and each piece's `title`, `year` and `description`. If you run the script again, it keeps your edits.
 
-The **first** artwork in the list is the featured piece on the far wall. The rest alternate between the left and right walls, and the hall gets longer to fit them. Images larger than 2048px are downscaled in the browser.
-
-If `gallery.json` has no artworks, the gallery shows procedurally generated placeholder pieces.
-
-## The room
-
-The hall is a stained-glass studio in the style of Hyperspeed Nostalgia Part 9 (*Post-Impressionism ↔ The Melting Zone*). All of the glass is painted by code in `glass.js`. Its look comes from the same controls as the hyperspeed generator, and the defaults are the values from `postimpressionism_stained_glass_tall` (seed 1887). To override any of them, add a `roomStyle` block to `gallery.json`. Each runs from 0 (strict) to 1 (melting):
-
-```json
-"roomStyle": {
-  "passage_dissolution": 0.85,
-  "swirl_distortion": 0.8,
-  "pointillist_breakup": 0.9,
-  "geometric_faceting": 0.9,
-  "color_intensity": 0.95,
-  "edge_ambiguity": 0.85
-}
-```
-
-The lower windows beside the artwork always use a calmer version of the style, at 30% strength.
+In the hall, the **first** artwork is the featured piece on the far wall. The rest alternate between the left and right walls, and the hall gets longer to fit them. In the cave, the paintings sit around the rock walls, with torches between them. Images larger than 2048px are downscaled in the browser.
 
 ## Run locally
 

@@ -3,6 +3,7 @@ import { VRButton } from 'three/addons/webxr/VRButton.js';
 import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js';
 import { XRControllerModelFactory } from 'three/addons/webxr/XRControllerModelFactory.js';
 import { OBB } from 'three/addons/math/OBB.js';
+import { buildCave, doorwayPath, CAVE } from './cave.js';
 import {
   STYLE, scaleStyle, rng, pick, makeCanvas, densify, polyPath, archPoints, circlePoints, makeWarp, paintGlass, bleedMask,
 } from './glass.js';
@@ -53,7 +54,7 @@ document.body.appendChild(renderer.domElement);
 document.body.appendChild(VRButton.createButton(renderer));
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0xf1e6d2);
+scene.background = new THREE.Color(0x0a0807); // only seen through gaps (e.g. in the cave)
 scene.fog = new THREE.Fog(0xf1e6d2, 45, 130);
 
 // The rig is what moves around; the camera (and VR controllers) live inside it.
@@ -67,7 +68,8 @@ const paintings = [];  // meshes we raycast against for the info HUD
 const hideables = [];  // objects that vanish if a held piece would clip through them
 const hideable = (obj) => { hideables.push(obj); return obj; };
 const obstacles = [];  // tables etc. you can't walk through (x/z boxes)
-let bounds = { minX: 0, maxX: 0, minZ: 0, maxZ: 0 };
+const walkable = [];  // regions you can stand in: rects and ellipses (gallery, tunnel, cave)
+let caveUpdate = null;
 let room = { zMin: 0, zMax: 0 };
 
 // ---------- Helpers ----------
@@ -760,11 +762,11 @@ function addTable(x, z, i) {
 }
 
 // ---------- Room ----------
-function buildRoom(length) {
+function buildRoom(length, doorway = null) { // doorway: the connected room, if any
   const zMin = -length, zMax = 0;
   const cz = (zMin + zMax) / 2;
   room = { zMin, zMax };
-  bounds = { minX: -ROOM_W / 2 + 0.5, maxX: ROOM_W / 2 - 0.5, minZ: zMin + 0.5, maxZ: zMax - 0.5 };
+  walkable.push({ type: 'rect', minX: -ROOM_W / 2 + 0.5, maxX: ROOM_W / 2 - 0.5, minZ: zMin + 0.5, maxZ: zMax - 0.5 });
 
   const floorTex = floorTexture();
   floorTex.repeat.set(ROOM_W / 4, length / 4);
@@ -788,7 +790,37 @@ function buildRoom(length) {
   wall(length, -ROOM_W / 2, cz, Math.PI / 2);
   wall(length, ROOM_W / 2, cz, -Math.PI / 2);
   wall(ROOM_W, 0, zMin, 0);
-  wall(ROOM_W, 0, zMax, Math.PI);
+  if (!doorway) wall(ROOM_W, 0, zMax, Math.PI);
+  else {
+    // Entrance wall with an arched doorway through to the next room
+    const shape = new THREE.Shape([
+      new THREE.Vector2(-ROOM_W / 2, 0), new THREE.Vector2(ROOM_W / 2, 0),
+      new THREE.Vector2(ROOM_W / 2, ROOM_H), new THREE.Vector2(-ROOM_W / 2, ROOM_H),
+    ]);
+    shape.holes.push(doorwayPath(new THREE.Path()));
+    const t = wallTex.clone();
+    t.wrapS = THREE.RepeatWrapping;
+    t.repeat.set(1 / 6, 1 / ROOM_H); // shape UVs are in meters
+    t.needsUpdate = true;
+    const m = new THREE.Mesh(new THREE.ShapeGeometry(shape, 24), new THREE.MeshStandardMaterial({ map: t, roughness: 0.95, side: THREE.DoubleSide }));
+    m.position.set(0, 0, zMax);
+    m.rotation.y = Math.PI;
+    scene.add(m);
+    // Rough stone surround, and a plaque naming the room beyond
+    const surround = doorwayPath(new THREE.Shape(), 0.28);
+    surround.holes.push(doorwayPath(new THREE.Path()));
+    const frame = new THREE.Mesh(new THREE.ShapeGeometry(surround, 24), stoneMat);
+    frame.position.set(0, 0, zMax - 0.03);
+    frame.rotation.y = Math.PI;
+    scene.add(frame);
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 0.32), new THREE.MeshBasicMaterial({
+      map: textTexture([{ text: doorway.name || 'The next room', font: '500 64px Georgia, serif', color: '#efe2c6', x: 1024, y: 52, align: 'center' }],
+        { width: 2048, height: 252, bg: '#2a211a' }),
+    }));
+    sign.position.set(0, 3.25, zMax - 0.035);
+    sign.rotation.y = Math.PI;
+    scene.add(hideable(sign));
+  }
 
   // No ceiling: the walls give way to a library tower spiraling up into the sky
   buildTower(length, cz);
@@ -800,6 +832,14 @@ function buildRoom(length) {
       b.position.set(sx * (ROOM_W / 2 - d / 2), y, cz); scene.add(b);
     }
     for (const z of [zMin + d / 2, zMax - d / 2]) {
+      if (doorway && z > cz && y < 1) { // the baseboard stops either side of the doorway
+        const w = ROOM_W / 2 - CAVE.DOOR_HALF - 0.28;
+        for (const sx of [-1, 1]) {
+          const b = new THREE.Mesh(new THREE.BoxGeometry(w, hgt, d), stoneMat);
+          b.position.set(sx * (ROOM_W / 2 - w / 2), y, z); scene.add(b);
+        }
+        continue;
+      }
       const b = new THREE.Mesh(new THREE.BoxGeometry(ROOM_W, hgt, d), stoneMat);
       b.position.set(0, y, z); scene.add(b);
     }
@@ -845,7 +885,7 @@ function buildRoom(length) {
   scene.add(hideable(rose));
 
   // Entrance wall
-  for (const x of [-4.4, -1.8, 1.8, 4.4]) addWindow(LOWER, new THREE.Vector3(x, 0, zMax), Math.PI, 0);
+  for (const x of doorway ? [-4.4, -2.4, 2.4, 4.4] : [-4.4, -1.8, 1.8, 4.4]) addWindow(LOWER, new THREE.Vector3(x, 0, zMax), Math.PI, 0);
   for (const x of [-3.2, 0, 3.2]) addWindow(UPPER_WIDE, new THREE.Vector3(x, 0, zMax), Math.PI, 0);
 
   // Glass-cutters' work tables in two rows, leaving a center aisle
@@ -900,8 +940,14 @@ function hangArtwork(art, { texture, aspect }, position, rotationY, { hero = fal
   const placard = new THREE.Mesh(new THREE.PlaneGeometry(0.4, 0.25), new THREE.MeshBasicMaterial({ map: placardTexture(art) }));
   placard.position.set(w / 2 + matBorder + border + 0.32, 1.3, 0.01);
   group.add(placard);
+  addHeldPlacard(piece, art, outerW, outerH, placard);
 
-  // Enlarged copy that travels with the piece when you pick it up, beside its top-right edge
+  scene.add(hideable(group));
+  boundsOf(group); // measure it now, while the piece is still on the wall
+}
+
+// Enlarged copy of the label that travels with a piece when you pick it up, beside its top-right edge
+function addHeldPlacard(piece, art, outerW, outerH, wallPlacard) {
   const ph = THREE.MathUtils.clamp(outerH * 0.42, 0.5, 0.9), pw = ph * 1.6, gap = 0.12;
   const heldPlacard = new THREE.Mesh(
     new THREE.PlaneGeometry(pw, ph),
@@ -910,10 +956,34 @@ function hangArtwork(art, { texture, aspect }, position, rotationY, { hero = fal
   heldPlacard.position.set(outerW / 2 + gap + pw / 2, outerH / 2 - ph / 2, 0.07);
   heldPlacard.visible = false;
   piece.add(heldPlacard);
-  Object.assign(piece.userData, { wallPlacard: placard, heldPlacard, extra: gap + pw });
+  Object.assign(piece.userData, { wallPlacard, heldPlacard, extra: gap + pw });
+}
 
+// A painting on the cave rock: no frame or label, dim in the torchlight until you pick it up,
+// when it lifts off the rock at full brightness.
+const CAVE_ART_H = 2.3, CAVE_ART_W = 3.6;
+function hangCavePainting(art, { texture, aspect }, anchor, paintingMaterial) {
+  const group = new THREE.Group();
+  group.position.copy(anchor.pos);
+  group.lookAt(anchor.pos.clone().add(anchor.normal)); // +z faces into the cave
+  let h = CAVE_ART_H, w = h * aspect;
+  if (w > CAVE_ART_W) { w = CAVE_ART_W; h = w / aspect; }
+  const piece = new THREE.Group();
+  group.add(piece);
+  const onRock = paintingMaterial(texture);
+  const lifted = new THREE.MeshBasicMaterial({ map: texture, toneMapped: false });
+  const canvasMesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), onRock);
+  piece.add(canvasMesh);
+  piece.userData = {
+    art, image: texture.image, state: 'wall', size: { w, h },
+    homeParent: group, homePos: piece.position.clone(), homeQuat: piece.quaternion.clone(),
+    onLift: (up) => { canvasMesh.material = up ? lifted : onRock; },
+  };
+  canvasMesh.userData = { art, piece };
+  paintings.push(canvasMesh);
+  addHeldPlacard(piece, art, w, h, new THREE.Object3D()); // no label on the rock
   scene.add(hideable(group));
-  boundsOf(group); // measure it now, while the piece is still on the wall
+  boundsOf(group);
 }
 
 // ---------- Build gallery ----------
@@ -924,17 +994,33 @@ async function buildGallery() {
   document.getElementById('gallery-title').textContent = title;
   document.getElementById('gallery-artist').textContent = manifest.artist || '';
 
-  let artworks = Array.isArray(manifest.artworks) ? manifest.artworks.filter((a) => a && a.file) : [];
+  // Rooms: each folder in art/ (see scripts/build-manifest.mjs). The stained-glass hall is the
+  // main room; a cave room connects through a doorway in its entrance wall.
+  const rooms = Array.isArray(manifest.rooms) ? manifest.rooms
+    : [{ style: 'melting-glass', artworks: manifest.artworks || [], roomStyle: manifest.roomStyle }];
+  const hall = rooms.find((r) => r.style !== 'cave') || { artworks: [] };
+  const caveRoom = rooms.find((r) => r.style === 'cave');
+  let artworks = (hall.artworks || []).filter((a) => a && a.file);
   const demo = artworks.length === 0;
   if (demo) artworks = Array.from({ length: 9 }, (_, i) => ({ title: `Untitled No. ${i + 1}`, year: 'Demo', description: 'Placeholder piece. Add your own images to the art/ folder and run the manifest script.' }));
 
   const [hero, ...rest] = artworks;
   const perWall = Math.ceil(rest.length / 2);
   const length = Math.max(17.5, perWall * SLOT + END_MARGIN * 2);
-  Object.assign(STYLE, manifest.roomStyle || {}); // optional overrides of the melting-glass controls
+  Object.assign(STYLE, hall.roomStyle || manifest.roomStyle || {}); // optional overrides of the melting-glass controls
   const t0 = performance.now();
-  const { zMin } = buildRoom(length);
-  console.info(`Room generated in ${Math.round(performance.now() - t0)}ms`);
+  const { zMin, zMax } = buildRoom(length, caveRoom);
+  let cavePlacements = [];
+  if (caveRoom) {
+    const caveArt = (caveRoom.artworks || []).filter((a) => a && a.file);
+    const cave = buildCave(scene, { doorZ: zMax, paintingCount: caveArt.length, hideable, obstacles });
+    walkable.push(...cave.walkable);
+    caveUpdate = cave.update;
+    cavePlacements = caveArt.map((art, i) => async () => {
+      hangCavePainting(art, await loadArt(art.file), cave.anchors[i], cave.paintingMaterial);
+    });
+  }
+  console.info(`Rooms generated in ${Math.round(performance.now() - t0)}ms`);
 
   // Gallery title on a stone plaque below the rose window
   const titleTex = textTexture([
@@ -964,6 +1050,7 @@ async function buildGallery() {
       console.warn(`Failed to load ${p.art.file}`, err);
     }
   }));
+  await Promise.all(cavePlacements.map((hang) => hang().catch((err) => console.warn('Failed to load a cave painting', err))));
 }
 
 // Start just inside the entrance, facing down the center aisle
@@ -973,9 +1060,12 @@ rig.position.set(0, 0, -1.2);
 function blocked(x, z, pad = 0.35) {
   return obstacles.some((o) => x > o.minX - pad && x < o.maxX + pad && z > o.minZ - pad && z < o.maxZ + pad);
 }
-function inBounds(p) {
-  return p.x > bounds.minX && p.x < bounds.maxX && p.z > bounds.minZ && p.z < bounds.maxZ;
+function walkableAt(x, z) {
+  return walkable.some((r) => (r.type === 'ellipse'
+    ? ((x - r.cx) / r.a) ** 2 + ((z - r.cz) / r.b) ** 2 < 1
+    : x > r.minX && x < r.maxX && z > r.minZ && z < r.maxZ));
 }
+function inBounds(p) { return walkableAt(p.x, p.z); }
 
 // ---------- Desktop controls ----------
 const controls = new PointerLockControls(camera, document.body);
@@ -1170,6 +1260,7 @@ function grab(piece, controller = null) {
     scene.attach(piece); // keep its world pose, leave the wall
     u.wallPlacard.visible = false; // the label comes along, enlarged
     u.heldPlacard.visible = true;
+    u.onLift?.(true);
     liftIntoFocus(piece, true);
   }
   u.state = 'held';
@@ -1277,6 +1368,7 @@ function updateFloating(dt, time) {
       u.heldPlacard.material.opacity = 0;
       u.wallPlacard.visible = true;
       liftIntoFocus(piece, false);
+      u.onLift?.(false);
       u.state = 'wall';
       floating.delete(piece);
     }
@@ -1512,10 +1604,10 @@ function updateWalk(dt) {
   const speed = keys.ShiftLeft || keys.ShiftRight ? RUN : WALK;
   move.multiplyScalar(speed * dt);
   // Move each axis separately so you slide along tables instead of sticking
-  const nx = THREE.MathUtils.clamp(rig.position.x + move.x, bounds.minX, bounds.maxX);
-  if (!blocked(nx, rig.position.z)) rig.position.x = nx;
-  const nz = THREE.MathUtils.clamp(rig.position.z + move.z, bounds.minZ, bounds.maxZ);
-  if (!blocked(rig.position.x, nz)) rig.position.z = nz;
+  const nx = rig.position.x + move.x;
+  if (walkableAt(nx, rig.position.z) && !blocked(nx, rig.position.z)) rig.position.x = nx;
+  const nz = rig.position.z + move.z;
+  if (walkableAt(rig.position.x, nz) && !blocked(rig.position.x, nz)) rig.position.z = nz;
 }
 
 renderer.setAnimationLoop(() => {
@@ -1527,6 +1619,7 @@ renderer.setAnimationLoop(() => {
     updateHUD();
   }
   updateFloating(dt, clock.elapsedTime);
+  caveUpdate?.(clock.elapsedTime);
   updateClipping();
   renderer.render(scene, camera);
 });
