@@ -8,7 +8,7 @@ import { buildLobby, LOBBY } from './lobby.js';
 import { buildByzantine } from './byzantine.js';
 import { museumMap, addToMap, drawMap } from './map.js';
 import {
-  STYLE, scaleStyle, rng, pick, makeCanvas, densify, polyPath, archPoints, circlePoints, makeWarp, paintGlass, bleedMask,
+  STYLE, scaleStyle, rng, pick, makeCanvas, densify, polyPath, archPoints, circlePoints, makeWarp, paintGlass, bleedMask, shatter,
 } from './glass.js';
 
 // ---------- Layout constants (meters) ----------
@@ -113,106 +113,209 @@ function wrapText(ctx, text, maxWidth) {
 }
 
 // ---------- Stained glass surfaces (the painter lives in glass.js) ----------
+// ---------- Backlit stained glass ----------
+// Big shards of saturated or clear glass, each lit from behind with its own gradient, fine seams,
+// a soft glow, and green trees showing through some of the clear panes.
+const WIN_GLASS = ['#1f4fd8', '#2a6ff0', '#173a9e', '#d8261e', '#b81c16', '#f2b81c', '#ffd24a', '#1f9a4a', '#5fbf3a', '#2bb3c9', '#ef7a1a', '#7a3fb8'];
+const WIN_CLEAR = ['#f4f1e4', '#e6f0f6', '#fff6d8', '#dcecf2', '#f7ead0'];
+const WIN_SOFT = [...WIN_CLEAR, '#c9dbe8', '#e8d9b0', '#d6e6cc', '#e6cfc6', '#9fc0e0', '#e8c070'];
+const WOOD = '#4a2e1b', WOOD_DARK = '#24150b', WOOD_LIGHT = '#6e4a2c';
+
+function paintLuminousGlass(canvas, W, H, r, { cell, palette, clearShare = 0.3, foliage = false, warp = (x, y) => [x, y], loose = 0 }) {
+  const ctx = canvas.getContext('2d');
+  // What's outside: sky, and trees where there are any
+  const [out, o] = makeCanvas(W, H);
+  const sky = o.createLinearGradient(0, 0, 0, H);
+  sky.addColorStop(0, '#d8ecfb'); sky.addColorStop(0.7, '#eef4ea'); sky.addColorStop(1, '#f6eccf');
+  o.fillStyle = sky; o.fillRect(0, 0, W, H);
+  if (foliage) {
+    o.filter = `blur(${Math.max(2, Math.round(cell * 0.12))}px)`;
+    for (let k = 0; k < (W * H) / (cell * cell) * 1.2; k++) {
+      const y = H * (0.25 + r() * 0.8);
+      o.fillStyle = `hsl(${85 + r() * 45}, ${35 + r() * 30}%, ${28 + r() * 30}%)`;
+      o.beginPath(); o.arc(r() * W, y, cell * (0.3 + r() * 0.8), 0, Math.PI * 2); o.fill();
+    }
+    o.filter = 'none';
+  }
+  ctx.drawImage(out, 0, 0);
+  // The shards
+  const pad = Math.min(W, H) * 0.1;
+  const shards = shatter(-pad, -pad, W + pad, H + pad, cell * cell, r, 0.6)
+    .map((poly) => densify(poly, Math.max(4, cell / 6)).map(([x, y]) => warp(x, y)));
+  for (const pts of shards) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const [x, y] of pts) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+    polyPath(ctx, pts);
+    ctx.save();
+    ctx.clip();
+    if (r() < clearShare) { // clear glass: the outside shows through, lightly tinted
+      ctx.drawImage(out, 0, 0);
+      ctx.fillStyle = pick(WIN_CLEAR, r); ctx.globalAlpha = 0.35; ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+    } else {
+      ctx.fillStyle = pick(palette, r); ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+    }
+    ctx.globalAlpha = 1;
+    const g = ctx.createLinearGradient(x0 + (x1 - x0) * r(), y0, x0 + (x1 - x0) * r(), y1); // light through the glass
+    g.addColorStop(0, `rgba(255,250,235,${0.25 + r() * 0.3})`);
+    g.addColorStop(0.55, 'rgba(255,255,255,0)');
+    g.addColorStop(1, `rgba(0,0,0,${0.08 + r() * 0.15})`);
+    ctx.fillStyle = g; ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+    ctx.restore();
+  }
+  ctx.strokeStyle = 'rgba(38,26,16,0.55)';
+  ctx.lineWidth = Math.max(1.2, cell * 0.035);
+  ctx.lineJoin = 'round';
+  for (const pts of shards) {
+    if (r() < loose * 0.6) { // seams that break off before they meet
+      const dash = cell * (0.25 + r());
+      ctx.setLineDash([dash, dash * (0.15 + 0.5 * r())]);
+      ctx.lineDashOffset = r() * dash;
+    }
+    polyPath(ctx, pts); ctx.stroke();
+    ctx.setLineDash([]);
+    if (r() < loose * 0.3) { // and some that double up
+      ctx.save(); ctx.translate((r() - 0.5) * cell * 0.12, (r() - 0.5) * cell * 0.12);
+      ctx.globalAlpha = 0.5; polyPath(ctx, pts); ctx.stroke(); ctx.restore();
+    }
+  }
+  // Halation: the glass glows past its own edges
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.globalAlpha = 0.22;
+  ctx.filter = `blur(${Math.max(3, Math.round(cell * 0.2))}px)`;
+  ctx.drawImage(canvas, 0, 0);
+  ctx.restore();
+}
+
+// A wooden window frame: the outline (arched top), mullions and transoms, sometimes fine leading.
+// `both` paints on the window and cuts the same shapes out of the light it casts.
 function windowArt(spec, seed) {
   const { w, y0, y1, soft = false } = spec;
   const h = y1 - y0;
-  const style = soft ? scaleStyle(STYLE, 0.3) : STYLE;           // calmer glass beside the art
-  const margin = soft ? 0 : 0.4 * STYLE.passage_dissolution;     // how far the pattern escapes
+  const margin = soft ? 0.2 : 0.4;                       // room for the glow on the wall around it
   const W = Math.round(w * PPM), H = Math.round(h * PPM), M = Math.round(margin * PPM);
   const CW = W + 2 * M, CH = H + 2 * M;
   const r = rng(seed);
-  const warp = makeWarp(CW, CH, r, style.swirl_distortion * 0.7);
-  const fr = Math.max(6, Math.round(0.06 * PPM));
-  const lead = Math.max(2, PPM * 0.012);
+  const style = soft ? scaleStyle(STYLE, 0.3) : STYLE;   // calmer beside the art
+  const warp = makeWarp(CW, CH, r, style.swirl_distortion * 0.7); // the frames and shards melt
+  const fr = Math.max(8, Math.round(0.08 * PPM));
   const warped = (pts, closed = true) => densify(pts, 5, closed).map(([x, y]) => warp(x, y));
 
-  const [glass, g] = makeCanvas(CW, CH);
-  paintGlass(g, CW, CH, { r, palette: soft ? GLASS_SOFT : GLASS, cell: (soft ? 0.14 : 0.1) * PPM, lead, style, warp });
+  const [glass] = makeCanvas(CW, CH);
+  paintLuminousGlass(glass, CW, CH, r, {
+    cell: (soft ? 0.18 : 0.15 + r() * 0.08) * PPM, palette: soft ? WIN_SOFT : WIN_GLASS,
+    clearShare: soft ? 0.65 : 0.2 + r() * 0.25, foliage: soft || r() < 0.55, warp, loose: style.edge_ambiguity,
+  });
 
   const outer = warped(archPoints(M, M, W, H));
   const inner = warped(archPoints(M + fr, M + fr, W - 2 * fr, H - 2 * fr));
   const [full, f] = makeCanvas(CW, CH);
-  if (M > 0) { // the pattern escapes the frame and stains the wall around it
-    const [esc, e] = makeCanvas(CW, CH);
-    e.drawImage(glass, 0, 0);
-    e.globalCompositeOperation = 'destination-in';
-    e.drawImage(bleedMask(CW, CH, outer, M * 0.5, r), 0, 0);
-    f.globalAlpha = 0.7;
-    f.drawImage(esc, 0, 0);
-    f.globalAlpha = 1;
-  }
-  polyPath(f, outer);
-  f.fillStyle = STONE;
-  f.fill();
+  // Warm light glowing onto the wall around the window
+  const [halo, hc] = makeCanvas(CW, CH);
+  hc.filter = `blur(${Math.round(M * 0.45)}px)`;
+  hc.drawImage(glass, 0, 0);
+  hc.filter = 'none';
+  hc.globalCompositeOperation = 'destination-in';
+  hc.filter = `blur(${Math.round(M * 0.4)}px)`;
+  hc.fillStyle = '#fff'; polyPath(hc, outer); hc.fill();
+  f.globalAlpha = soft ? 0.3 : 0.45;
+  f.drawImage(halo, 0, 0);
+  f.globalAlpha = 1;
+  // Frame and glass
+  polyPath(f, outer); f.fillStyle = WOOD; f.fill();
   f.save(); polyPath(f, inner); f.clip(); f.drawImage(glass, 0, 0); f.restore();
+  f.strokeStyle = WOOD_DARK; f.lineWidth = 3; polyPath(f, inner); f.stroke();
+  f.strokeStyle = WOOD_LIGHT; f.lineWidth = 1.5; polyPath(f, outer); f.stroke();
 
-  // The light it casts: just the glass inside the arch, cropped to the window.
+  // The light it casts: just the glass inside the frame, cropped to the window
   const [light, l] = makeCanvas(W, H);
   l.save(); l.translate(-M, -M); polyPath(l, inner); l.clip(); l.drawImage(glass, 0, 0); l.restore();
 
-  // Wobbly stone tracery: painted on the window, cut out of the light.
-  const iw = W - 2 * fr;
-  const springY = M + fr + iw * 0.866;
-  const mw = Math.max(4, Math.round(fr * 0.8));
-  const tracery = [];
-  for (const t of w > 1.2 ? [0.36, 0.7] : [0.5]) {
-    const y = springY + (M + H - fr - springY) * t;
-    tracery.push({ pts: warped([[M, y], [M + W, y]], false), width: mw * 0.7 });
-  }
-  if (w > 1.2) {
-    const lw = iw / 2;
-    const top = springY + lw * 0.2 - lw * 0.866;
-    tracery.push({ pts: warped([[M + W / 2, top + lw * 0.866], [M + W / 2, M + H]], false), width: mw });
-    tracery.push({ pts: warped(archPoints(M + fr, top, lw, M + H - top), false), width: mw });
-    tracery.push({ pts: warped(archPoints(M + W / 2, top, lw, M + H - top), false), width: mw });
-    tracery.push({ pts: warped(circlePoints(M + W / 2, M + fr + iw * 0.866 * 0.45, iw * 0.16)), width: mw, closed: true });
-  }
-  for (const [ctx, erase, d] of [[f, false, 0], [l, true, -M]]) {
-    ctx.save();
-    ctx.translate(d, d);
-    if (erase) ctx.globalCompositeOperation = 'destination-out';
-    ctx.strokeStyle = STONE;
+  // Mullions and transoms (and sometimes a fine lead lattice), wood on the window, shadow in the light
+  const iw = W - 2 * fr, springY = M + fr + iw * 0.866, bottom = M + H - fr;
+  const mw = Math.max(6, Math.round(0.055 * PPM));
+  const bars = []; // [points, width]
+  const cols = w > 1.2 ? 3 : 2;
+  for (let i = 1; i < cols; i++) { const x = M + fr + (iw * i) / cols; bars.push([warped([[x, M], [x, M + H]], false), mw]); }
+  for (const t of w > 1.2 ? [0.0, 0.42] : [0.0, 0.5]) { const y = springY + (bottom - springY) * t; bars.push([warped([[M, y], [M + W, y]], false), mw * 0.85]); }
+  const lattice = soft || r() < 0.4;
+  const lines = [(x) => warped([[x, M], [x, M + H]], false), (y) => warped([[M, y], [M + W, y]], false)];
+  const both = (fn) => {
+    for (const [ctx, erase, d] of [[f, false, 0], [l, true, -M]]) {
+      ctx.save(); ctx.translate(d, d);
+      polyPath(ctx, inner); ctx.clip();
+      if (erase) ctx.globalCompositeOperation = 'destination-out';
+      fn(ctx, erase);
+      ctx.restore();
+    }
+  };
+  both((ctx, erase) => {
+    if (lattice) { // fine leading: a grid of small panes
+      ctx.strokeStyle = erase ? 'rgba(0,0,0,0.5)' : 'rgba(30,22,14,0.6)';
+      ctx.lineWidth = 1.5;
+      const step = 0.13 * PPM;
+      for (let x = M + fr; x < M + W; x += step) { polyPath(ctx, lines[0](x), false); ctx.stroke(); }
+      for (let y = M + H - fr; y > M; y -= step) { polyPath(ctx, lines[1](y), false); ctx.stroke(); }
+    }
     ctx.lineCap = ctx.lineJoin = 'round';
-    for (const t of tracery) { ctx.lineWidth = t.width; polyPath(ctx, t.pts, !!t.closed); ctx.stroke(); }
-    ctx.restore();
+    for (const [pts, bw] of bars) {
+      ctx.strokeStyle = WOOD; ctx.lineWidth = bw; polyPath(ctx, pts, false); ctx.stroke();
+      if (!erase) { ctx.strokeStyle = 'rgba(255,220,170,0.22)'; ctx.lineWidth = 2; polyPath(ctx, pts, false); ctx.stroke(); }
+    }
+  });
+  // What lands on the floor is softer than the window: blurred, the frame bars half-dissolved,
+  // the edges feathered, and the colors left to bleed into one another.
+  const [cast, cc] = makeCanvas(W, H);
+  const soften = Math.max(3, Math.round(0.045 * PPM));
+  cc.filter = `blur(${soften}px) saturate(1.9)`;
+  cc.drawImage(light, 0, 0);
+  cc.filter = `blur(${soften * 3}px) saturate(2.2)`; // a wide wash so the bars and shard seams fill in
+  cc.globalAlpha = 0.55;
+  cc.drawImage(light, 0, 0);
+  cc.globalAlpha = 1;
+  cc.filter = 'none';
+  const [feather, fc] = makeCanvas(W, H); // fade out toward the edges, unevenly
+  const edge = Math.round(Math.min(W, H) * 0.12);
+  fc.filter = `blur(${edge}px)`;
+  fc.fillStyle = '#fff';
+  fc.beginPath();
+  fc.roundRect(edge * (0.8 + r() * 0.6), edge * (0.8 + r() * 0.6), W - edge * (1.6 + r() * 1.2), H - edge * (1.6 + r() * 1.2), edge);
+  fc.fill();
+  fc.filter = 'none';
+  fc.globalCompositeOperation = 'destination-out'; // and a few soft dapples where the light breaks up
+  for (let k = 0; k < 6; k++) {
+    fc.fillStyle = `rgba(0,0,0,${0.2 + r() * 0.35})`;
+    fc.filter = `blur(${edge * 0.6}px)`;
+    fc.beginPath(); fc.arc(r() * W, r() * H, edge * (0.4 + r() * 0.8), 0, Math.PI * 2); fc.fill();
   }
-  // Broken lead seam where glass meets stone
-  f.strokeStyle = 'rgba(70,58,44,0.8)';
-  f.lineWidth = 2;
-  f.setLineDash([18, 1 + 8 * STYLE.edge_ambiguity]);
-  polyPath(f, inner);
-  f.stroke();
-  f.setLineDash([]);
-
-  return { full: canvasTexture(full), light: canvasTexture(light), margin };
+  cc.globalCompositeOperation = 'destination-in';
+  cc.drawImage(feather, 0, 0);
+  return { full: canvasTexture(full), light: canvasTexture(cast), margin };
 }
 
-const ROSE_SCALE = 1.25; // rose canvas is larger than the window itself, to leave room to escape
+const ROSE_SCALE = 1.25; // rose canvas is larger than the window itself, leaving room for its glow
 function roseWindowArt(seed) {
   const S = 640, R = S / (2 * ROSE_SCALE), C = S / 2;
   const r = rng(seed);
   const warp = makeWarp(S, S, r, STYLE.swirl_distortion * 0.6);
   const warped = (pts) => pts.map(([x, y]) => warp(x, y));
-  const [glass, g] = makeCanvas(S, S);
-  paintGlass(g, S, S, { r, palette: GLASS, cell: 30, lead: 2.5, warp });
+  const [glass] = makeCanvas(S, S);
+  paintLuminousGlass(glass, S, S, r, { cell: 34, palette: WIN_GLASS, clearShare: 0.2, warp, loose: STYLE.edge_ambiguity });
   const outer = warped(circlePoints(C, C, R, 120));
-  const inner = warped(circlePoints(C, C, R * 0.92, 120));
+  const inner = warped(circlePoints(C, C, R * 0.9, 120));
   const [c, ctx] = makeCanvas(S, S);
-  const [esc, e] = makeCanvas(S, S);
-  e.drawImage(glass, 0, 0);
-  e.globalCompositeOperation = 'destination-in';
-  e.drawImage(bleedMask(S, S, outer, (C - R) * 0.6, r), 0, 0);
-  ctx.globalAlpha = 0.7 * STYLE.passage_dissolution;
-  ctx.drawImage(esc, 0, 0);
-  ctx.globalAlpha = 1;
-  polyPath(ctx, outer); ctx.fillStyle = STONE; ctx.fill();
+  ctx.save(); ctx.filter = 'blur(18px)'; ctx.globalAlpha = 0.45; ctx.drawImage(glass, 0, 0); ctx.restore(); // glow
+  ctx.globalCompositeOperation = 'destination-in';
+  ctx.filter = 'blur(20px)'; ctx.fillStyle = '#fff'; polyPath(ctx, outer); ctx.fill(); ctx.filter = 'none';
+  ctx.globalCompositeOperation = 'source-over';
+  polyPath(ctx, outer); ctx.fillStyle = WOOD; ctx.fill();
   ctx.save(); polyPath(ctx, inner); ctx.clip(); ctx.drawImage(glass, 0, 0); ctx.restore();
-  ctx.strokeStyle = STONE;
+  ctx.strokeStyle = WOOD;
   ctx.lineCap = ctx.lineJoin = 'round';
-  ctx.lineWidth = 8;
+  ctx.lineWidth = 9;
   for (let k = 0; k < 12; k++) {
     const a = (k / 12) * Math.PI * 2;
-    polyPath(ctx, warped(densify([[C + Math.cos(a) * R * 0.26, C + Math.sin(a) * R * 0.26], [C + Math.cos(a) * R * 0.92, C + Math.sin(a) * R * 0.92]], 5, false)), false);
+    polyPath(ctx, warped(densify([[C + Math.cos(a) * R * 0.26, C + Math.sin(a) * R * 0.26], [C + Math.cos(a) * R * 0.9, C + Math.sin(a) * R * 0.9]], 5, false)), false);
     ctx.stroke();
   }
   for (const rad of [0.26, 0.6]) { polyPath(ctx, warped(circlePoints(C, C, R * rad, 80))); ctx.stroke(); }
@@ -257,7 +360,7 @@ function wallTexture() {
   }
   const warp = makeWarp(W, H, r, STYLE.swirl_distortion, { tile: true });
   const [glass, g] = makeCanvas(W, H);
-  paintGlass(g, W, H, { r, palette: GLASS, cell: 40, lead: 2, warp });
+  paintLuminousGlass(glass, W, H, r, { cell: 46, palette: WIN_GLASS, clearShare: 0.15, warp });
 
   const [mask, m] = makeCanvas(W, H);
   const grad = m.createLinearGradient(0, 0, 0, H * 0.5);
@@ -577,8 +680,8 @@ function floorTexture() {
 
 function tableGlassTexture(seed) {
   const r = rng(seed);
-  const [c, ctx] = makeCanvas(512, 1024);
-  paintGlass(ctx, 512, 1024, { r, palette: GLASS_COLORS, cell: 38, lead: 3, warp: makeWarp(512, 1024, r, STYLE.swirl_distortion) });
+  const [c] = makeCanvas(512, 1024);
+  paintLuminousGlass(c, 512, 1024, r, { cell: 46, palette: WIN_GLASS, clearShare: 0.25 });
   return canvasTexture(c);
 }
 
@@ -738,7 +841,7 @@ function windowDesign(spec, n) {
       const art = windowArt(spec, 1000 + i * 77 + spec.w * 13);
       art.material = new THREE.MeshBasicMaterial({
         map: art.full, transparent: true, alphaTest: 0.02, toneMapped: false,
-        color: spec.soft ? 0x99938a : 0xb6afa4, // (the glass beside the artwork is dimmer still)
+        color: spec.soft ? 0xd6d0c6 : 0xffffff, // backlit: full brightness (a little calmer beside the art) // (the glass beside the artwork is dimmer still)
       });
       art.patchMats = new Map();
       return art;
@@ -797,8 +900,9 @@ function addWindow(spec, base, rotationY, side) {
 
     if (!design.patchMats.has(sun)) {
       design.patchMats.set(sun, new THREE.MeshBasicMaterial({
-        map: design.light, color: new THREE.Color(0xffffff).lerp(new THREE.Color(sun.color), 0.35),
-        transparent: true, opacity: 0.25, depthWrite: false, toneMapped: false, side: THREE.DoubleSide,
+        map: design.light, color: new THREE.Color(0xffffff).lerp(new THREE.Color(sun.color), 0.2),
+        transparent: true, opacity: 0.36, blending: THREE.AdditiveBlending, // light adds up where pools overlap
+        depthWrite: false, toneMapped: false, side: THREE.DoubleSide,
         polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
       }));
     }
@@ -969,7 +1073,7 @@ function buildRoom(length, doorway = null) { // doorway: the connected room, if 
   for (const x of [-3.2, 3.2]) addWindow(UPPER_WIDE, new THREE.Vector3(x, 0, zMin), 0, 0);
   const rose = new THREE.Mesh(
     new THREE.PlaneGeometry(2.3 * ROSE_SCALE, 2.3 * ROSE_SCALE),
-    new THREE.MeshBasicMaterial({ map: roseWindowArt(31337), color: 0xb6afa4, transparent: true, alphaTest: 0.02, toneMapped: false })
+    new THREE.MeshBasicMaterial({ map: roseWindowArt(31337), color: 0xffffff, transparent: true, alphaTest: 0.02, toneMapped: false })
   );
   rose.position.set(0, 5.95, zMin + 0.015);
   stage.add(hideable(rose));
