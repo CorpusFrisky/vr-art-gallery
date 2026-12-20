@@ -979,7 +979,7 @@ function hangArtwork(art, { texture, aspect }, position, rotationY, { hero = fal
   piece.add(canvasMesh);
 
   piece.userData = {
-    art, image: texture.image, state: 'wall', size: { w: outerW, h: outerH },
+    art, image: texture.image, texture, state: 'wall', size: { w: outerW, h: outerH },
     homeParent: group, homePos: piece.position.clone(), homeQuat: piece.quaternion.clone(),
   };
   for (const m of [canvasMesh, frame]) {
@@ -1054,6 +1054,9 @@ function addFlashlightButton(piece, outerW, outerH) {
   );
   button.position.set(heldPlacard.position.x, outerH / 2 - ph - 0.1 - bh / 2, 0.07);
   button.visible = false;
+  // A generous invisible target around it, so pointing near the button counts (it's small in VR)
+  const hit = new THREE.Mesh(new THREE.PlaneGeometry(pw * 1.15, bh * 3), new THREE.MeshBasicMaterial({ visible: false, side: THREE.DoubleSide }));
+  button.add(hit);
   piece.add(button);
   piece.userData.flashButton = button;
 }
@@ -1074,7 +1077,7 @@ function hangCavePainting(art, { texture, aspect }, anchor, paintingMaterial) {
   const canvasMesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), torchlit);
   piece.add(canvasMesh);
   piece.userData = {
-    art, image: texture.image, state: 'wall', size: { w, h },
+    art, image: texture.image, texture, state: 'wall', size: { w, h },
     homeParent: group, homePos: piece.position.clone(), homeQuat: piece.quaternion.clone(),
     looks: { mesh: canvasMesh, dim: torchlit, bright: flashlit }, flashlight: false,
     drawOnTop: true, // the rock can't step aside like the gallery's tables, so draw over it when held
@@ -1267,13 +1270,17 @@ for (let i = 0; i < 2; i++) {
     tmpMatrix.identity().extractRotation(controller.matrixWorld);
     grabRay.ray.origin.setFromMatrixPosition(controller.matrixWorld);
     grabRay.ray.direction.set(0, 0, -1).applyMatrix4(tmpMatrix);
+    if (vrDetail.open) { vrDetailSelect(controller, grabRay); return; } // detail view: back button / drag to pan
     if (hitsFlashButton(grabRay)) { toggleFlashlight(); return; } // the other hand works the flashlight
     if (!held && clickAt(grabRay)) return;
     const piece = pieceAt(grabRay);
+    // Pointing the other hand at the piece you're holding opens the detail view
+    if (piece && piece === held && held.userData.controller && held.userData.controller !== controller) { openVRDetail(held); return; }
     if (piece) { grab(piece, controller); return; }
     controller.userData.aiming = true;
   });
   controller.addEventListener('selectend', () => {
+    if (vrDetail.drag?.controller === controller) { vrDetail.drag = null; return; }
     if (held && held.userData.controller === controller) { release(); return; }
     controller.userData.aiming = false;
     const target = controller.userData.target;
@@ -1300,12 +1307,34 @@ for (let i = 0; i < 2; i++) {
 }
 
 let snapLatched = false;
-function updateVR() {
+const WALK_VR = 2.0; // m/s with the left thumbstick
+const stickMove = new THREE.Vector3(), headPos = new THREE.Vector3(), headFwd = new THREE.Vector3(), headRight = new THREE.Vector3();
+// Edge-detect a gamepad button (xr-standard: 4 = A/X, 5 = B/Y)
+function pressed(c, i) {
+  const now = !!c.userData.source?.gamepad?.buttons?.[i]?.pressed;
+  const key = `btn${i}`, was = c.userData[key];
+  c.userData[key] = now;
+  return now && !was;
+}
+function updateVR(dt) {
   updateWristMap();
   marker.visible = false;
-  let turn = 0;
+  let turn = 0, walkX = 0, walkY = 0, zoomStick = 0;
   for (const c of controllers) {
     c.userData.target = null;
+    const hand = c.userData.source?.handedness;
+    const axes = c.userData.source?.gamepad?.axes || [];
+    const sx = axes[2] || 0, sy = axes[3] || 0;
+    if (vrDetail.open) {
+      if (Math.abs(sy) > Math.abs(zoomStick)) zoomStick = sy;
+      if (pressed(c, 5)) closeVRDetail(); // B / Y: back to the museum
+      pressed(c, 4);
+      continue;
+    }
+    // A / X on the hand holding a piece: open the detail view
+    if (pressed(c, 4) && held && held.userData.controller === c) { openVRDetail(held); continue; }
+    // B / Y on either hand while holding a cave painting: the flashlight
+    if (pressed(c, 5) && held?.userData.flashButton) toggleFlashlight();
     if (c.userData.aiming) {
       tmpMatrix.identity().extractRotation(c.matrixWorld);
       tmpRay.origin.setFromMatrixPosition(c.matrixWorld);
@@ -1317,9 +1346,25 @@ function updateVR() {
         marker.visible = true;
       }
     }
-    const axes = c.userData.source?.gamepad?.axes;
-    if (axes && axes.length >= 4 && Math.abs(axes[2]) > Math.abs(turn)) turn = axes[2];
+    if (hand === 'left') { walkX = sx; walkY = sy; } // left stick walks
+    else if (Math.abs(sx) > Math.abs(turn)) turn = sx; // right stick turns
   }
+
+  if (vrDetail.open) { updateVRDetail(dt, zoomStick); return; }
+
+  // Smooth walking, relative to where you're looking, with the same collision as on desktop
+  const mag = Math.hypot(walkX, walkY);
+  if (mag > 0.15) {
+    camera.getWorldPosition(headPos);
+    camera.getWorldDirection(headFwd).setY(0).normalize();
+    headRight.crossVectors(headFwd, UP);
+    stickMove.set(0, 0, 0).addScaledVector(headFwd, -walkY).addScaledVector(headRight, walkX);
+    if (stickMove.lengthSq() > 1) stickMove.normalize();
+    stickMove.multiplyScalar(WALK_VR * dt * Math.min(1, (mag - 0.15) / 0.6 + 0.3));
+    if (walkableAt(headPos.x + stickMove.x, headPos.z) && !blocked(headPos.x + stickMove.x, headPos.z)) rig.position.x += stickMove.x;
+    if (walkableAt(headPos.x, headPos.z + stickMove.z) && !blocked(headPos.x, headPos.z + stickMove.z)) rig.position.z += stickMove.z;
+  }
+
   if (Math.abs(turn) > 0.7 && !snapLatched) {
     snapLatched = true;
     const angle = -Math.sign(turn) * (Math.PI / 6);
@@ -1331,6 +1376,139 @@ function updateVR() {
   }
 }
 
+// ---------- VR detail view ----------
+// Headsets can't show the web-page detail view, so this one lives in the scene: a large,
+// full-resolution copy of the picture with its label, in a darkened room.
+// Thumbstick up/down zooms, trigger-drag on the picture pans, Back (or B/Y) returns to the museum.
+const vrDetail = { open: false, group: null, image: null, back: null, tex: null, zoom: 1, ox: 0, oy: 0, drag: null };
+
+function pillTexture(text, { w = 1024, h = 180, bg = '#2a211a', fg = '#f3e6cc', size = 70 } = {}) {
+  const [c, ctx] = makeCanvas(w, h);
+  ctx.fillStyle = bg;
+  ctx.strokeStyle = '#c9a25a';
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  ctx.roundRect(6, 6, w - 12, h - 12, (h - 12) / 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = fg;
+  ctx.font = `600 ${size}px system-ui, -apple-system, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, w / 2, h / 2 + 3);
+  return canvasTexture(c);
+}
+
+function vrDetailMesh(geo, mat) {
+  const m = new THREE.Mesh(geo, mat);
+  mat.depthTest = false; // drawn over the (darkened) room
+  mat.transparent = true;
+  m.renderOrder = 1002;
+  return m;
+}
+
+function openVRDetail(piece) {
+  const { art, texture } = piece.userData;
+  release(piece); // the piece goes home; this view takes over
+  closeVRDetail();
+  const g = new THREE.Group();
+  const aspect = texture.image.width / texture.image.height;
+  let h = 1.9, w = h * aspect;
+  if (w > 2.9) { w = 2.9; h = w / aspect; }
+  const tex = texture.clone();
+  tex.needsUpdate = true;
+  const image = vrDetailMesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }));
+  const border = vrDetailMesh(new THREE.PlaneGeometry(w + 0.12, h + 0.12), new THREE.MeshBasicMaterial({ color: 0x0d0c0b }));
+  border.renderOrder = 1001;
+  // the label, beside the picture
+  const lh = Math.max(1.4, h), lw = lh * (HELD_W / HELD_H);
+  const label = vrDetailMesh(new THREE.PlaneGeometry(lw, lh), new THREE.MeshBasicMaterial({ map: heldPlacardTexture(art), toneMapped: false }));
+  label.position.set(w / 2 + 0.2 + lw / 2, (lh - h) / 2 > 0 ? 0 : 0, 0);
+  const back = vrDetailMesh(new THREE.PlaneGeometry(0.9, 0.16), new THREE.MeshBasicMaterial({ map: pillTexture('← Back to museum'), toneMapped: false }));
+  back.position.set(0, -h / 2 - 0.22, 0);
+  const hint = vrDetailMesh(new THREE.PlaneGeometry(1.6, 0.09), new THREE.MeshBasicMaterial({
+    map: pillTexture('Thumbstick: zoom  ·  trigger + drag: move  ·  B: back', { w: 1600, h: 90, bg: '#151210', fg: '#b8a98f', size: 40 }), toneMapped: false,
+  }));
+  hint.position.set(0, h / 2 + 0.14, 0);
+  g.add(border, image, label, back, hint);
+  g.position.x = -(lw + 0.2) / 2; // center picture + label as a pair
+  const holder = new THREE.Group();
+  holder.add(g);
+  // In front of you, at eye height, facing you
+  camera.getWorldPosition(headPos);
+  camera.getWorldDirection(headFwd).setY(0).normalize();
+  holder.position.copy(headPos).addScaledVector(headFwd, 2.6);
+  holder.lookAt(headPos.x, holder.position.y, headPos.z);
+  scene.add(holder);
+  Object.assign(vrDetail, { open: true, group: holder, image, back, tex, zoom: 1, ox: 0, oy: 0, drag: null });
+  applyVRZoom();
+  // Swap in the original file at full resolution
+  if (art.file) {
+    loader.loadAsync(encodeURI(art.file)).then((img) => {
+      if (vrDetail.tex !== tex) return; // closed or replaced meanwhile
+      const full = new THREE.Texture(img); // a fresh texture (the wall's copy is left alone)
+      full.colorSpace = THREE.SRGBColorSpace;
+      full.anisotropy = renderer.capabilities.getMaxAnisotropy();
+      full.needsUpdate = true;
+      image.material.map = full;
+      vrDetail.tex = full;
+      applyVRZoom();
+      tex.dispose();
+    }).catch(() => {});
+  }
+}
+
+function closeVRDetail() {
+  if (!vrDetail.group) { vrDetail.open = false; return; }
+  scene.remove(vrDetail.group);
+  vrDetail.group.traverse((m) => { if (m.isMesh) { m.geometry.dispose(); if (m.material.map && m.material.map !== vrDetail.tex) m.material.map.dispose(); m.material.dispose(); } });
+  vrDetail.tex?.dispose();
+  Object.assign(vrDetail, { open: false, group: null, image: null, back: null, tex: null, drag: null });
+}
+
+// Zoom = show a window into the texture (repeat/offset), clamped to the picture.
+function applyVRZoom() {
+  const t = vrDetail.tex, k = 1 / vrDetail.zoom;
+  vrDetail.ox = THREE.MathUtils.clamp(vrDetail.ox, 0, 1 - k);
+  vrDetail.oy = THREE.MathUtils.clamp(vrDetail.oy, 0, 1 - k);
+  t.repeat.set(k, k);
+  t.offset.set(vrDetail.ox, vrDetail.oy);
+}
+
+function vrDetailSelect(controller, ray) {
+  if (ray.intersectObject(vrDetail.back, false).length) { closeVRDetail(); return; }
+  const hit = ray.intersectObject(vrDetail.image, false)[0];
+  if (hit) { // grab the texture point under the ray
+    const k = 1 / vrDetail.zoom;
+    vrDetail.drag = { controller, tu: vrDetail.ox + hit.uv.x * k, tv: vrDetail.oy + hit.uv.y * k };
+  }
+}
+
+const detailRay = new THREE.Raycaster();
+function updateVRDetail(dt, stick) {
+  if (Math.abs(stick) > 0.15) { // zoom around the center of what you're seeing
+    const k0 = 1 / vrDetail.zoom;
+    const cu = vrDetail.ox + k0 / 2, cv = vrDetail.oy + k0 / 2;
+    vrDetail.zoom = THREE.MathUtils.clamp(vrDetail.zoom * Math.exp(-stick * dt * 1.6), 1, 8);
+    const k = 1 / vrDetail.zoom;
+    vrDetail.ox = cu - k / 2;
+    vrDetail.oy = cv - k / 2;
+  }
+  const d = vrDetail.drag;
+  if (d) { // keep the grabbed point under the controller's ray
+    tmpMatrix.identity().extractRotation(d.controller.matrixWorld);
+    detailRay.ray.origin.setFromMatrixPosition(d.controller.matrixWorld);
+    detailRay.ray.direction.set(0, 0, -1).applyMatrix4(tmpMatrix);
+    const hit = detailRay.intersectObject(vrDetail.image, false)[0];
+    if (hit) {
+      const k = 1 / vrDetail.zoom;
+      vrDetail.ox = d.tu - hit.uv.x * k;
+      vrDetail.oy = d.tv - hit.uv.y * k;
+    }
+  }
+  applyVRZoom();
+}
+
 renderer.xr.addEventListener('sessionstart', () => {
   release();
   rig.rotation.y = new THREE.Euler().setFromQuaternion(camera.quaternion, 'YXZ').y; // keep facing the same way
@@ -1338,6 +1516,7 @@ renderer.xr.addEventListener('sessionstart', () => {
   if (controls.isLocked) controls.unlock();
 });
 renderer.xr.addEventListener('sessionend', () => {
+  closeVRDetail();
   release();
   camera.position.set(0, EYE, 0);
   rig.rotation.set(0, 0, 0);
@@ -1395,7 +1574,7 @@ function toggleFlashlight(piece = held) {
 // Did this ray hit the held piece's flashlight button?
 function hitsFlashButton(ray) {
   const b = held?.userData.flashButton;
-  return !!b && b.visible && ray.intersectObject(b, false).length > 0;
+  return !!b && b.visible && ray.intersectObject(b, true).length > 0; // includes its larger hit area
 }
 const floating = new Set(); // pieces off the wall (held or drifting home)
 let held = null;            // the piece currently held
@@ -1432,7 +1611,7 @@ function grab(piece, controller = null) {
 }
 
 function release(piece = held) {
-  if (!piece) return;
+  if (!piece || piece.userData.state === 'wall') return; // already home
   piece.userData.state = 'returning';
   piece.userData.controller = null;
   if (held === piece) held = null;
@@ -1492,7 +1671,7 @@ const camPos = new THREE.Vector3(), center3 = new THREE.Vector3(), faceM = new T
 function updateFloating(dt, time) {
   const k = 1 - Math.exp(-dt * 7); // smooth, slightly floaty follow
   const fm = focusShell.material;
-  fm.opacity = THREE.MathUtils.lerp(fm.opacity, held ? FOCUS_DIM : 0, 1 - Math.exp(-dt * 4));
+  fm.opacity = THREE.MathUtils.lerp(fm.opacity, vrDetail.open ? 0.94 : held ? FOCUS_DIM : 0, 1 - Math.exp(-dt * 4));
   focusShell.visible = fm.opacity > 0.005;
   for (const piece of floating) {
     const u = piece.userData;
@@ -2020,7 +2199,7 @@ function updateWalk(dt) {
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.1);
   if (renderer.xr.isPresenting) {
-    updateVR();
+    updateVR(dt);
   } else {
     updateWalk(dt);
     updateHUD();
