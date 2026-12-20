@@ -1,0 +1,9 @@
+{
+  "name": "vr-art-gallery",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "manifest": "node scripts/build-manifest.mjs",
+    "serve": "python3 -m http.server 8000"
+  }
+}

@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <title>VR Art Gallery</title>
+  <style>
+    :root { --fg: #1f1d1a; --muted: #5e5a53; --accent: #a87b2c; --panel: rgba(255, 255, 255, 0.88); }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #f4f6f8; color: var(--fg);
+      font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; touch-action: none; }
+    canvas { display: block; }
+
+    #overlay { position: fixed; inset: 0; display: grid; place-items: center; padding: 16px;
+      background: radial-gradient(ellipse at center, rgba(255,255,255,0.7), rgba(240,242,245,0.92));
+      backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); z-index: 10; }
+    #overlay.hidden { display: none; }
+    .card { max-width: 520px; text-align: center; }
+    .card h1 { font-family: Georgia, "Times New Roman", serif; font-weight: 400; font-size: clamp(30px, 6vw, 48px);
+      margin: 0 0 6px; letter-spacing: 0.02em; }
+    .card .artist { color: var(--accent); margin: 0 0 24px; letter-spacing: 0.12em; text-transform: uppercase; font-size: 13px; }
+    .card button { font: inherit; font-size: 16px; padding: 12px 28px; border-radius: 999px; border: 1px solid var(--accent);
+      background: transparent; color: var(--fg); cursor: pointer; }
+    .card button:hover { background: rgba(168, 123, 44, 0.12); }
+    .help { color: var(--muted); font-size: 14px; line-height: 1.7; margin-top: 22px; }
+    .help kbd { border: 1px solid #aaa; border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; font-size: 12px; color: var(--fg); }
+    .touch-only { display: none; }
+    body.touch .touch-only { display: block; }
+    body.touch .desktop-only { display: none; }
+
+    #crosshair { position: fixed; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px;
+      border-radius: 50%; background: rgba(30,30,30,0.6); box-shadow: 0 0 0 1.5px rgba(255,255,255,0.8);
+      pointer-events: none; z-index: 5; }
+    #info { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); width: min(560px, calc(100% - 32px));
+      background: var(--panel); border: 1px solid rgba(0,0,0,0.08); border-radius: 12px; padding: 14px 18px;
+      box-shadow: 0 6px 24px rgba(0,0,0,0.08);
+      pointer-events: none; opacity: 0; transition: opacity 0.25s; z-index: 5; }
+    #info.show { opacity: 1; }
+    #info h2 { margin: 0; font-family: Georgia, serif; font-weight: 400; font-size: 20px; }
+    #info .year { color: var(--accent); font-size: 13px; margin-top: 2px; }
+    #info p { margin: 8px 0 0; color: var(--muted); font-size: 14px; line-height: 1.5; }
+    #info p:empty { display: none; }
+
+    #touch-controls { position: fixed; bottom: 24px; right: 24px; display: none; flex-direction: column; gap: 12px; z-index: 6; }
+    body.touch.exploring #touch-controls { display: flex; }
+    body.touch.exploring #info { bottom: 24px; left: 16px; transform: none; width: calc(100% - 120px); }
+    #touch-controls button { width: 64px; height: 64px; border-radius: 50%; border: 1px solid rgba(0,0,0,0.15);
+      background: var(--panel); color: var(--fg); font-size: 22px; }
+    #touch-controls button:active { background: rgba(168,123,44,0.25); }
+
+    #VRButton { z-index: 20 !important; }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="overlay">
+    <div class="card">
+      <h1 id="gallery-title">Gallery</h1>
+      <p class="artist" id="gallery-artist"></p>
+      <button id="enter">Enter gallery</button>
+      <div class="help desktop-only">
+        <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> walk &nbsp;·&nbsp; mouse to look &nbsp;·&nbsp; <kbd>Shift</kbd> run &nbsp;·&nbsp; <kbd>Esc</kbd> pause<br />
+        Look at a piece to see its details.
+      </div>
+      <div class="help touch-only">Drag to look around. Hold the arrows to walk.</div>
+      <div class="help">Have a headset? Use the <b>Enter VR</b> button below. Point and pull the trigger to teleport, and flick the thumbstick to turn.</div>
+    </div>
+  </div>
+
+  <div id="crosshair"></div>
+  <div id="info"><h2 id="info-title"></h2><div class="year" id="info-year"></div><p id="info-desc"></p></div>
+  <div id="touch-controls">
+    <button id="walk-fwd" aria-label="Walk forward">▲</button>
+    <button id="walk-back" aria-label="Walk backward">▼</button>
+  </div>
+
+  <script type="module" src="main.js"></script>
+</body>
+</html>

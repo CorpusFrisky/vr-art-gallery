@@ -1,0 +1,1150 @@
+import * as THREE from 'three';
+import { VRButton } from 'three/addons/webxr/VRButton.js';
+import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js';
+import { XRControllerModelFactory } from 'three/addons/webxr/XRControllerModelFactory.js';
+import {
+  STYLE, scaleStyle, rng, pick, makeCanvas, densify, polyPath, archPoints, circlePoints, makeWarp, paintGlass, bleedMask,
+} from './glass.js';
+
+// ---------- Layout constants (meters) ----------
+const ROOM_W = 12;        // hall width
+const ROOM_H = 7.5;       // wall height (the library tower rises above)
+const SLOT = 5.0;         // wall space per artwork (a narrow window sits between each)
+const END_MARGIN = 2.5;   // wall at each end of the long walls before the first slot
+const EYE = 1.6;          // desktop eye height
+const ART_Y = 1.65;       // artwork center height
+const MAX_ART_H = 1.9;
+const MAX_ART_W = 2.4;
+const MAX_TEX = 2048;     // downscale huge images (helps on standalone headsets)
+const WALK = 2.2, RUN = 4.5;
+
+// Two tiers of gothic windows, split by a stone ledge (string course)
+const TIER_Y = 3.55;
+// Lower windows sit right next to the art, so they get softer, paler glass.
+const LOWER = { w: 0.9, y0: 0.5, y1: 3.3, soft: true };
+const UPPER_WIDE = { w: 2.0, y0: 3.85, y1: 7.15 };
+const UPPER_NARROW = { w: 0.9, y0: 3.85, y1: 7.15 };
+const VARIANTS = 5;       // distinct glass designs per window size (reused to save memory)
+const PPM = 200;          // texture pixels per meter for window glass
+
+// Several suns, each shining in through the windows on one side of the hall.
+// `dir` is the direction the light travels; `side` is the wall it enters through (-1 left, 1 right).
+const SUNS = [
+  { color: 0xffd38c, dir: new THREE.Vector3(1, -1.25, -0.35), side: -1 }, // golden
+  { color: 0xffb0cc, dir: new THREE.Vector3(1, -0.95, 0.45), side: -1 },  // rose
+  { color: 0xbfe0ff, dir: new THREE.Vector3(-1, -1.5, 0.3), side: 1 },    // ice blue
+].map((s) => ({ ...s, dir: s.dir.normalize() }));
+
+const GLASS_COLORS = ['#e2372b', '#f0802a', '#f7c543', '#ffd970', '#2a64d6', '#3d8ff0', '#17a2b8', '#38ad5a', '#86c34a', '#8a3fb0', '#d5468a'];
+const GLASS_PALE = ['#f4efe0', '#f9f4e6', '#d4e8f5', '#cfe3f0', '#fbe3a8', '#eef3f6'];
+const GLASS = [...GLASS_COLORS, ...GLASS_PALE];
+const GLASS_SOFT = [...GLASS_PALE, ...GLASS_PALE, '#e8d9b8', '#c9dbe6', '#e6cfc6', '#d6e3cf', '#e9dcc0'];
+const STONE = '#e9e0ce';
+
+// ---------- Renderer / scene ----------
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.NeutralToneMapping;
+renderer.xr.enabled = true;
+document.body.appendChild(renderer.domElement);
+document.body.appendChild(VRButton.createButton(renderer));
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xf1e6d2);
+scene.fog = new THREE.Fog(0xf1e6d2, 45, 130);
+
+// The rig is what moves around; the camera (and VR controllers) live inside it.
+const rig = new THREE.Group();
+scene.add(rig);
+const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.05, 150);
+camera.position.set(0, EYE, 0);
+rig.add(camera);
+
+const paintings = [];  // meshes we raycast against for the info HUD
+const obstacles = [];  // tables etc. you can't walk through (x/z boxes)
+let bounds = { minX: 0, maxX: 0, minZ: 0, maxZ: 0 };
+let room = { zMin: 0, zMax: 0 };
+
+// ---------- Helpers ----------
+function canvasTexture(canvas) {
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  return tex;
+}
+
+function wrapText(ctx, text, maxWidth) {
+  const lines = [];
+  for (const para of String(text).split('\n')) {
+    let line = '';
+    for (const word of para.split(/\s+/)) {
+      const test = line ? `${line} ${word}` : word;
+      if (ctx.measureText(test).width > maxWidth && line) { lines.push(line); line = word; }
+      else line = test;
+    }
+    lines.push(line);
+  }
+  return lines;
+}
+
+// ---------- Stained glass surfaces (the painter lives in glass.js) ----------
+function windowArt(spec, seed) {
+  const { w, y0, y1, soft = false } = spec;
+  const h = y1 - y0;
+  const style = soft ? scaleStyle(STYLE, 0.3) : STYLE;           // calmer glass beside the art
+  const margin = soft ? 0 : 0.4 * STYLE.passage_dissolution;     // how far the pattern escapes
+  const W = Math.round(w * PPM), H = Math.round(h * PPM), M = Math.round(margin * PPM);
+  const CW = W + 2 * M, CH = H + 2 * M;
+  const r = rng(seed);
+  const warp = makeWarp(CW, CH, r, style.swirl_distortion * 0.7);
+  const fr = Math.max(6, Math.round(0.06 * PPM));
+  const lead = Math.max(2, PPM * 0.012);
+  const warped = (pts, closed = true) => densify(pts, 5, closed).map(([x, y]) => warp(x, y));
+
+  const [glass, g] = makeCanvas(CW, CH);
+  paintGlass(g, CW, CH, { r, palette: soft ? GLASS_SOFT : GLASS, cell: (soft ? 0.14 : 0.1) * PPM, lead, style, warp });
+
+  const outer = warped(archPoints(M, M, W, H));
+  const inner = warped(archPoints(M + fr, M + fr, W - 2 * fr, H - 2 * fr));
+  const [full, f] = makeCanvas(CW, CH);
+  if (M > 0) { // the pattern escapes the frame and stains the wall around it
+    const [esc, e] = makeCanvas(CW, CH);
+    e.drawImage(glass, 0, 0);
+    e.globalCompositeOperation = 'destination-in';
+    e.drawImage(bleedMask(CW, CH, outer, M * 0.5, r), 0, 0);
+    f.globalAlpha = 0.7;
+    f.drawImage(esc, 0, 0);
+    f.globalAlpha = 1;
+  }
+  polyPath(f, outer);
+  f.fillStyle = STONE;
+  f.fill();
+  f.save(); polyPath(f, inner); f.clip(); f.drawImage(glass, 0, 0); f.restore();
+
+  // The light it casts: just the glass inside the arch, cropped to the window.
+  const [light, l] = makeCanvas(W, H);
+  l.save(); l.translate(-M, -M); polyPath(l, inner); l.clip(); l.drawImage(glass, 0, 0); l.restore();
+
+  // Wobbly stone tracery: painted on the window, cut out of the light.
+  const iw = W - 2 * fr;
+  const springY = M + fr + iw * 0.866;
+  const mw = Math.max(4, Math.round(fr * 0.8));
+  const tracery = [];
+  for (const t of w > 1.2 ? [0.36, 0.7] : [0.5]) {
+    const y = springY + (M + H - fr - springY) * t;
+    tracery.push({ pts: warped([[M, y], [M + W, y]], false), width: mw * 0.7 });
+  }
+  if (w > 1.2) {
+    const lw = iw / 2;
+    const top = springY + lw * 0.2 - lw * 0.866;
+    tracery.push({ pts: warped([[M + W / 2, top + lw * 0.866], [M + W / 2, M + H]], false), width: mw });
+    tracery.push({ pts: warped(archPoints(M + fr, top, lw, M + H - top), false), width: mw });
+    tracery.push({ pts: warped(archPoints(M + W / 2, top, lw, M + H - top), false), width: mw });
+    tracery.push({ pts: warped(circlePoints(M + W / 2, M + fr + iw * 0.866 * 0.45, iw * 0.16)), width: mw, closed: true });
+  }
+  for (const [ctx, erase, d] of [[f, false, 0], [l, true, -M]]) {
+    ctx.save();
+    ctx.translate(d, d);
+    if (erase) ctx.globalCompositeOperation = 'destination-out';
+    ctx.strokeStyle = STONE;
+    ctx.lineCap = ctx.lineJoin = 'round';
+    for (const t of tracery) { ctx.lineWidth = t.width; polyPath(ctx, t.pts, !!t.closed); ctx.stroke(); }
+    ctx.restore();
+  }
+  // Broken lead seam where glass meets stone
+  f.strokeStyle = 'rgba(70,58,44,0.8)';
+  f.lineWidth = 2;
+  f.setLineDash([18, 1 + 8 * STYLE.edge_ambiguity]);
+  polyPath(f, inner);
+  f.stroke();
+  f.setLineDash([]);
+
+  return { full: canvasTexture(full), light: canvasTexture(light), margin };
+}
+
+const ROSE_SCALE = 1.25; // rose canvas is larger than the window itself, to leave room to escape
+function roseWindowArt(seed) {
+  const S = 640, R = S / (2 * ROSE_SCALE), C = S / 2;
+  const r = rng(seed);
+  const warp = makeWarp(S, S, r, STYLE.swirl_distortion * 0.6);
+  const warped = (pts) => pts.map(([x, y]) => warp(x, y));
+  const [glass, g] = makeCanvas(S, S);
+  paintGlass(g, S, S, { r, palette: GLASS, cell: 30, lead: 2.5, warp });
+  const outer = warped(circlePoints(C, C, R, 120));
+  const inner = warped(circlePoints(C, C, R * 0.92, 120));
+  const [c, ctx] = makeCanvas(S, S);
+  const [esc, e] = makeCanvas(S, S);
+  e.drawImage(glass, 0, 0);
+  e.globalCompositeOperation = 'destination-in';
+  e.drawImage(bleedMask(S, S, outer, (C - R) * 0.6, r), 0, 0);
+  ctx.globalAlpha = 0.7 * STYLE.passage_dissolution;
+  ctx.drawImage(esc, 0, 0);
+  ctx.globalAlpha = 1;
+  polyPath(ctx, outer); ctx.fillStyle = STONE; ctx.fill();
+  ctx.save(); polyPath(ctx, inner); ctx.clip(); ctx.drawImage(glass, 0, 0); ctx.restore();
+  ctx.strokeStyle = STONE;
+  ctx.lineCap = ctx.lineJoin = 'round';
+  ctx.lineWidth = 8;
+  for (let k = 0; k < 12; k++) {
+    const a = (k / 12) * Math.PI * 2;
+    polyPath(ctx, warped(densify([[C + Math.cos(a) * R * 0.26, C + Math.sin(a) * R * 0.26], [C + Math.cos(a) * R * 0.92, C + Math.sin(a) * R * 0.92]], 5, false)), false);
+    ctx.stroke();
+  }
+  for (const rad of [0.26, 0.6]) { polyPath(ctx, warped(circlePoints(C, C, R * rad, 80))); ctx.stroke(); }
+  return canvasTexture(c);
+}
+
+// Cream plaster with the glass pattern creeping and dripping down from the ceiling.
+// One tile = 6m wide, full wall height.
+function wallTexture() {
+  const W = 1024, H = 1280;
+  const [c, ctx] = makeCanvas(W, H);
+  const r = rng(99);
+  ctx.fillStyle = '#efe7d8';
+  ctx.fillRect(0, 0, W, H);
+  for (let k = 0; k < 5000; k++) {
+    ctx.fillStyle = `rgba(${r() < 0.5 ? '120,100,70' : '255,255,255'},${r() * 0.06})`;
+    ctx.fillRect(r() * W, r() * H, 2 + r() * 6, 2 + r() * 6);
+  }
+  const warp = makeWarp(W, H, r, STYLE.swirl_distortion, { tile: true });
+  const [glass, g] = makeCanvas(W, H);
+  paintGlass(g, W, H, { r, palette: GLASS, cell: 40, lead: 2, warp });
+
+  const [mask, m] = makeCanvas(W, H);
+  const grad = m.createLinearGradient(0, 0, 0, H * 0.5);
+  grad.addColorStop(0, 'rgba(255,255,255,0.85)');
+  grad.addColorStop(0.55, 'rgba(255,255,255,0.55)');
+  grad.addColorStop(1, 'rgba(255,255,255,0)');
+  m.fillStyle = grad;
+  m.fillRect(0, 0, W, H * 0.5);
+  const drips = Math.round(16 * STYLE.passage_dissolution);
+  for (let k = 0; k < drips; k++) { // stops well above the artwork (y < 0.55H ≈ 3.4m off the floor)
+    const x = r() * W, y0 = H * 0.28, len = H * (0.06 + r() * 0.21), dw = 5 + r() * 20;
+    const dg = m.createLinearGradient(0, y0, 0, y0 + len);
+    dg.addColorStop(0, 'rgba(255,255,255,0.6)');
+    dg.addColorStop(1, 'rgba(255,255,255,0)');
+    m.fillStyle = dg;
+    m.beginPath();
+    m.roundRect(x - dw / 2, y0, dw, len, dw / 2);
+    m.fill();
+  }
+  m.globalCompositeOperation = 'destination-out';
+  for (let k = 0; k < Math.round(W * H / 80 * STYLE.pointillist_breakup); k++) {
+    m.fillStyle = `rgba(0,0,0,${0.3 + 0.7 * r()})`;
+    m.beginPath();
+    m.arc(r() * W, r() * H, 1 + r() * 3, 0, Math.PI * 2);
+    m.fill();
+  }
+  g.globalCompositeOperation = 'destination-in';
+  g.drawImage(mask, 0, 0);
+  ctx.drawImage(glass, 0, 0);
+  return canvasTexture(c);
+}
+
+// ---------- The library tower: shelves spiraling up into a vortex sky ----------
+const TOWER_H = 34;   // how far the tower rises above the top of the walls
+const TOWER_R = 5.5;  // radius of the opening to the sky
+
+function bookshelfTexture() {
+  const W = 1024, H = 1024; // one tile = 6 shelves; repeats around and up the tower
+  const [c, ctx] = makeCanvas(W, H);
+  const r = rng(2024);
+  const spines = ['#5a2a1a', '#7a3b22', '#3d2414', '#8c5a2b', '#2f3d2a', '#1f2f45', '#6b1f1f', '#a67c3d',
+    '#4a3326', '#c9a25a', '#245a6b', '#7d6b4a', '#9b2d20', '#38502e', '#d8c7a0', '#3a5f8a'];
+  ctx.fillStyle = '#24160d';
+  ctx.fillRect(0, 0, W, H);
+  const rows = 6, rowH = H / rows, board = 12;
+  for (let row = 0; row < rows; row++) {
+    const base = (row + 1) * rowH - board;
+    let x = 0;
+    while (x < W - 6) {
+      if (r() < 0.035) { x += 10 + r() * 30; continue; } // gaps on the shelf
+      const bw = Math.min(W - x, 8 + r() * 18);
+      const bh = rowH * (0.6 + r() * 0.3);
+      const lean = r() < 0.07 ? (r() - 0.5) * 0.45 : 0;
+      ctx.save();
+      ctx.translate(x + bw / 2, base);
+      ctx.rotate(lean);
+      ctx.fillStyle = pick(spines, r);
+      ctx.fillRect(-bw / 2, -bh, bw, bh);
+      const g = ctx.createLinearGradient(-bw / 2, 0, bw / 2, 0);
+      g.addColorStop(0, 'rgba(0,0,0,0.4)');
+      g.addColorStop(0.45, 'rgba(255,255,255,0.1)');
+      g.addColorStop(1, 'rgba(0,0,0,0.45)');
+      ctx.fillStyle = g;
+      ctx.fillRect(-bw / 2, -bh, bw, bh);
+      if (r() < 0.6) {
+        ctx.fillStyle = 'rgba(214,176,92,0.75)';
+        ctx.fillRect(-bw / 2, -bh * 0.86, bw, 2);
+        ctx.fillRect(-bw / 2, -bh * 0.22, bw, 2);
+      }
+      ctx.restore();
+      x += bw + 0.6;
+    }
+    ctx.fillStyle = '#6b4526';
+    ctx.fillRect(0, base, W, board);
+    ctx.fillStyle = 'rgba(255,220,170,0.25)';
+    ctx.fillRect(0, base, W, 2);
+    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    ctx.fillRect(0, base + board - 2, W, 2);
+  }
+  ctx.fillStyle = '#4e321c';
+  for (let x = 0; x < W; x += 256) ctx.fillRect(x, 0, 12, H); // uprights
+  // A library ladder running the full tile height (so it continues up the tower)
+  const lx = 300 + r() * 400;
+  ctx.fillStyle = '#9a7a52';
+  ctx.fillRect(lx, 0, 7, H);
+  ctx.fillRect(lx + 52, 0, 7, H);
+  for (let y = 20; y < H; y += 42) ctx.fillRect(lx, y, 59, 5);
+  // Impasto dabs so the shelves read as paint, not wallpaper
+  ctx.lineCap = 'round';
+  for (let k = 0; k < 7000; k++) {
+    const x = r() * W, y = r() * H, a = (r() - 0.5) * 1.2, len = 4 + r() * 12;
+    ctx.strokeStyle = r() < 0.5 ? `rgba(255,214,150,${0.05 + r() * 0.1})` : `rgba(20,10,4,${0.05 + r() * 0.12})`;
+    ctx.lineWidth = 1.5 + r() * 3;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + Math.cos(a) * len, y + Math.sin(a) * len);
+    ctx.stroke();
+  }
+  const tex = canvasTexture(c);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  return tex;
+}
+
+// The open sky at the top: a Van Gogh vortex, bright at the eye.
+function vortexSkyTexture() {
+  const S = 1024, C = S / 2;
+  const [c, ctx] = makeCanvas(S, S);
+  const r = rng(77);
+  const g = ctx.createRadialGradient(C, C, 0, C, C, C);
+  g.addColorStop(0, '#fffbea');
+  g.addColorStop(0.12, '#fdeab4');
+  g.addColorStop(0.3, '#e9cc8e');
+  g.addColorStop(0.55, '#97b6cc');
+  g.addColorStop(0.8, '#55739a');
+  g.addColorStop(1, '#34476a');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, S, S);
+  ctx.lineCap = 'round';
+  for (let k = 0; k < 3200; k++) {
+    const f = Math.pow(r(), 0.8), rad = f * C * 1.02, ang = r() * Math.PI * 2, sweep = 0.15 + r() * 0.4;
+    let h, s, l;
+    if (f < 0.2) { h = 45 + r() * 10; s = 0.9; l = 0.86 + r() * 0.12; }
+    else if (f < 0.45) { h = 35 + r() * 15; s = 0.7; l = 0.62 + r() * 0.2; }
+    else if (f < 0.72) { h = r() < 0.85 ? 200 + r() * 20 : 30; s = 0.4; l = 0.55 + r() * 0.2; }
+    else { h = r() < 0.85 ? 215 + r() * 15 : 340; s = 0.35; l = 0.28 + r() * 0.2; }
+    ctx.strokeStyle = `hsla(${h},${s * 100}%,${l * 100}%,${0.45 + r() * 0.4})`;
+    ctx.lineWidth = 3 + r() * 8 * (f + 0.3);
+    ctx.beginPath();
+    for (let st = 0; st <= 10; st++) { // a short stretch of an inward spiral
+      const a = ang + (sweep * st) / 10, rr = rad * (1 - (0.12 * st) / 10);
+      const px = C + Math.cos(a) * rr, py = C + Math.sin(a) * rr;
+      if (st) ctx.lineTo(px, py); else ctx.moveTo(px, py);
+    }
+    ctx.stroke();
+  }
+  return canvasTexture(c);
+}
+
+function softDiscTexture() {
+  const [c, ctx] = makeCanvas(256, 256);
+  const g = ctx.createRadialGradient(128, 128, 0, 128, 128, 128);
+  g.addColorStop(0, 'rgba(255,240,200,0.9)');
+  g.addColorStop(0.5, 'rgba(255,230,180,0.35)');
+  g.addColorStop(1, 'rgba(255,220,170,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 256, 256);
+  return canvasTexture(c);
+}
+
+// Builds a twisting tube that starts as the hall's rectangle at the top of the walls and
+// narrows, sways and spirals up to a round opening onto the sky.
+function buildTower(length, cz) {
+  const segs = 120, rings = 70;
+  const sw = STYLE.swirl_distortion;
+  const a0 = ROOM_W / 2 - 0.35, b0 = length / 2 - 0.35;
+  const lerp = (p, q, t) => p + (q - p) * t;
+  const ringAt = (t) => {
+    const e = 1 - Math.pow(1 - t, 1.8); // narrows quickly at first, then rises steadily
+    const bulge = 1 + 0.12 * Math.sin(Math.PI * t);
+    return {
+      y: ROOM_H + t * TOWER_H,
+      a: lerp(a0, TOWER_R, e) * bulge,
+      b: lerp(b0, TOWER_R, e) * bulge,
+      p: lerp(10, 2, Math.min(1, e * 1.3)),           // rectangle -> circle
+      twist: Math.pow(e, 1.3) * 1.6 * Math.PI * sw,     // spiraling up
+      cx: Math.sin(t * Math.PI * 1.4) * 2.2 * t * sw,   // sway
+      cz: cz + Math.sin(t * Math.PI * 0.9 + 1) * 3 * t * sw,
+    };
+  };
+  const ringPoint = (g, t, i) => {
+    const th = (i / segs) * Math.PI * 2, c = Math.cos(th), s = Math.sin(th);
+    let x = g.a * Math.sign(c) * Math.pow(Math.abs(c), 2 / g.p);
+    let z = g.b * Math.sign(s) * Math.pow(Math.abs(s), 2 / g.p);
+    const wob = 1 + 0.045 * sw * Math.sin(5 * th + t * 9) * Math.min(1, t * 6); // melting walls
+    x *= wob; z *= wob;
+    const ct = Math.cos(g.twist), st = Math.sin(g.twist);
+    return [g.cx + x * ct - z * st, g.y, g.cz + x * st + z * ct];
+  };
+
+  const pos = [], uv = [], col = [], idx = [];
+  for (let j = 0; j <= rings; j++) {
+    const t = j / rings, g = ringAt(t);
+    const shade = 0.6 + 0.4 * t * t; // dim in the middle, glowing near the sky
+    for (let i = 0; i <= segs; i++) {
+      pos.push(...ringPoint(g, t, i));
+      // Shelves spiral: v climbs by two whole tiles around each loop, so the seam lines up.
+      uv.push((i / segs) * 16, (g.y - ROOM_H) / 3 + (i / segs) * 2);
+      col.push(shade, shade * 0.97, shade * 0.92);
+    }
+  }
+  for (let j = 0; j < rings; j++) {
+    for (let i = 0; i < segs; i++) {
+      const a = j * (segs + 1) + i, b = a + segs + 1;
+      idx.push(a, b, a + 1, b, b + 1, a + 1);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  scene.add(new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
+    map: bookshelfTexture(), vertexColors: true, side: THREE.DoubleSide, roughness: 0.85,
+  })));
+
+  // Library ladders leaning on the stacks, twisting up with them.
+  // u = where around the tower (0..1), t0..t1 = how far up it runs (0 = ledge, 1 = sky).
+  const ladderMat = new THREE.MeshStandardMaterial({ color: 0xc8955a, roughness: 0.6 });
+  const UP_AXIS = new THREE.Vector3(0, 1, 0);
+  const addLadder = (u, t0, t1) => {
+    const steps = Math.ceil(((t1 - t0) * TOWER_H) / 0.4); // a rung every ~40cm
+    const left = [], right = [];
+    for (let k = 0; k <= steps; k++) {
+      const t = t0 + ((t1 - t0) * k) / steps, g = ringAt(t);
+      const p = new THREE.Vector3(...ringPoint(g, t, u * segs));
+      const tangent = new THREE.Vector3(...ringPoint(g, t, u * segs + 0.05)).sub(p).normalize();
+      p.add(new THREE.Vector3(g.cx - p.x, 0, g.cz - p.z).normalize().multiplyScalar(0.4)); // stand off the shelves
+      left.push(p.clone().addScaledVector(tangent, -0.4));
+      right.push(p.clone().addScaledVector(tangent, 0.4));
+    }
+    for (const rail of [left, right]) {
+      scene.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(rail), steps * 2, 0.07, 8), ladderMat));
+    }
+    const rungs = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.045, 0.045, 1, 6), ladderMat, steps + 1);
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), dir = new THREE.Vector3(), mid = new THREE.Vector3();
+    for (let k = 0; k <= steps; k++) {
+      dir.subVectors(right[k], left[k]);
+      const len = dir.length();
+      q.setFromUnitVectors(UP_AXIS, dir.normalize());
+      mid.addVectors(left[k], right[k]).multiplyScalar(0.5);
+      m.compose(mid, q, new THREE.Vector3(1, len, 1));
+      rungs.setMatrixAt(k, m);
+    }
+    scene.add(rungs);
+  };
+  addLadder(0.03, 0.0, 0.6);    // right side of the hall, from the ledge
+  addLadder(0.5, 0.18, 0.97);   // left side, most of the way to the sky
+  addLadder(0.77, 0.03, 0.35);  // far end, a short one
+
+  // Ledge closing the gap between the rectangular walls and the base of the tower
+  const outline = new THREE.Shape([
+    new THREE.Vector2(-ROOM_W / 2, -(cz - length / 2)), new THREE.Vector2(ROOM_W / 2, -(cz - length / 2)),
+    new THREE.Vector2(ROOM_W / 2, -(cz + length / 2)), new THREE.Vector2(-ROOM_W / 2, -(cz + length / 2)),
+  ]);
+  const base = ringAt(0);
+  outline.holes.push(new THREE.Path(Array.from({ length: segs }, (_, i) => {
+    const [x, , z] = ringPoint(base, 0, i);
+    return new THREE.Vector2(x, -z);
+  })));
+  const ledge = new THREE.Mesh(new THREE.ShapeGeometry(outline), new THREE.MeshStandardMaterial({ color: 0x6b4526, roughness: 0.8, side: THREE.DoubleSide }));
+  ledge.rotation.x = -Math.PI / 2;
+  ledge.position.y = ROOM_H;
+  scene.add(ledge);
+
+  // The sky
+  const top = ringAt(1);
+  const sky = new THREE.Mesh(
+    new THREE.CircleGeometry(TOWER_R * 1.7, 64),
+    new THREE.MeshBasicMaterial({ map: vortexSkyTexture(), toneMapped: false, fog: false, side: THREE.DoubleSide })
+  );
+  sky.rotation.x = Math.PI / 2;
+  sky.position.set(top.cx, top.y + 0.3, top.cz);
+  scene.add(sky);
+
+  // A beam of light falling from the sky into the hall, and the pool it makes on the floor
+  const from = new THREE.Vector3(top.cx, top.y, top.cz), to = new THREE.Vector3(0, 0, cz);
+  const beamLen = from.distanceTo(to);
+  const beam = new THREE.Mesh(
+    new THREE.CylinderGeometry(TOWER_R * 0.7, TOWER_R * 0.85, beamLen, 48, 1, true),
+    new THREE.MeshBasicMaterial({ color: 0xffe6b0, transparent: true, opacity: 0.045, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false, fog: false })
+  );
+  beam.position.copy(from).add(to).multiplyScalar(0.5);
+  beam.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), from.clone().sub(to).normalize());
+  scene.add(beam);
+  const pool = new THREE.Mesh(
+    new THREE.CircleGeometry(TOWER_R * 1.1, 48),
+    new THREE.MeshBasicMaterial({ map: softDiscTexture(), transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false })
+  );
+  pool.rotation.x = -Math.PI / 2;
+  pool.position.set(0, 0.006, cz);
+  scene.add(pool);
+}
+
+function floorTexture() {
+  const [c, ctx] = makeCanvas(1024, 1024);
+  const r = rng(7);
+  const rows = 8, h = c.height / rows;
+  for (let y = 0; y < rows; y++) {
+    let x = -r() * 400;
+    while (x < c.width) {
+      const len = 300 + r() * 400;
+      ctx.fillStyle = `hsl(30, 32%, ${50 + r() * 9}%)`;
+      ctx.fillRect(x, y * h, len, h);
+      for (let g = 0; g < 18; g++) {
+        ctx.strokeStyle = `rgba(70,45,20,${0.05 + r() * 0.08})`;
+        ctx.beginPath();
+        const gy = y * h + r() * h;
+        ctx.moveTo(x, gy);
+        ctx.bezierCurveTo(x + len * 0.3, gy + (r() - 0.5) * 6, x + len * 0.6, gy + (r() - 0.5) * 6, x + len, gy);
+        ctx.stroke();
+      }
+      ctx.fillStyle = 'rgba(60,40,20,0.45)';
+      ctx.fillRect(x, y * h, 2, h);
+      x += len;
+    }
+    ctx.fillStyle = 'rgba(60,40,20,0.45)';
+    ctx.fillRect(0, y * h, c.width, 2);
+  }
+  const tex = canvasTexture(c);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  return tex;
+}
+
+function tableGlassTexture(seed) {
+  const r = rng(seed);
+  const [c, ctx] = makeCanvas(512, 1024);
+  paintGlass(ctx, 512, 1024, { r, palette: GLASS_COLORS, cell: 38, lead: 3, warp: makeWarp(512, 1024, r, STYLE.swirl_distortion) });
+  return canvasTexture(c);
+}
+
+function textTexture(lines, { width = 1024, height = 256, bg = null } = {}) {
+  const [c, ctx] = makeCanvas(width, height);
+  if (bg) { ctx.fillStyle = bg; ctx.fillRect(0, 0, width, height); }
+  for (const { text, font, color, x, y, align = 'left' } of lines) {
+    ctx.font = font; ctx.fillStyle = color; ctx.textAlign = align; ctx.textBaseline = 'top';
+    ctx.fillText(text, x, y);
+  }
+  return canvasTexture(c);
+}
+
+function placardTexture(art) {
+  const [c, ctx] = makeCanvas(640, 400);
+  ctx.fillStyle = '#f6f1e6';
+  ctx.fillRect(0, 0, c.width, c.height);
+  ctx.textBaseline = 'top';
+  ctx.fillStyle = '#1b1916';
+  ctx.font = '600 44px Georgia, serif';
+  let y = 34;
+  for (const line of wrapText(ctx, art.title || 'Untitled', 572).slice(0, 2)) { ctx.fillText(line, 34, y); y += 52; }
+  if (art.year) { ctx.fillStyle = '#7a6440'; ctx.font = '28px system-ui, sans-serif'; ctx.fillText(String(art.year), 34, y + 2); y += 40; }
+  if (art.description) {
+    ctx.fillStyle = '#45413b'; ctx.font = '26px system-ui, sans-serif'; y += 12;
+    const lines = wrapText(ctx, art.description, 572);
+    const maxLines = Math.floor((c.height - y - 20) / 34);
+    lines.slice(0, maxLines).forEach((line, i) => {
+      const last = i === maxLines - 1 && lines.length > maxLines;
+      ctx.fillText(last ? line.replace(/\s*\S*$/, '…') : line, 34, y + i * 34);
+    });
+  }
+  return canvasTexture(c);
+}
+
+// Placeholder art, used when gallery.json has no artworks yet.
+function demoArt(i) {
+  const shapes = [[1024, 1280], [1280, 1024], [1024, 1024], [900, 1350], [1400, 900]];
+  const [w, h] = shapes[i % shapes.length];
+  const [c, ctx] = makeCanvas(w, h);
+  const r = rng(i * 9973 + 11);
+  const hue = r() * 360;
+  const g = ctx.createLinearGradient(0, 0, w * r(), h);
+  g.addColorStop(0, `hsl(${hue}, 60%, 18%)`);
+  g.addColorStop(1, `hsl(${(hue + 60 + r() * 120) % 360}, 70%, 45%)`);
+  ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
+  ctx.globalCompositeOperation = 'screen';
+  for (let k = 0; k < 28; k++) {
+    const x = r() * w, y = r() * h, rad = 30 + r() * w * 0.35;
+    const rg = ctx.createRadialGradient(x, y, 0, x, y, rad);
+    rg.addColorStop(0, `hsla(${(hue + r() * 180) % 360}, 90%, 60%, ${0.25 + r() * 0.4})`);
+    rg.addColorStop(1, 'hsla(0,0%,0%,0)');
+    ctx.fillStyle = rg; ctx.beginPath(); ctx.arc(x, y, rad, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.strokeStyle = `hsla(${hue}, 30%, 95%, 0.5)`;
+  ctx.lineWidth = 3;
+  for (let k = 0; k < 6; k++) {
+    ctx.beginPath(); ctx.moveTo(r() * w, r() * h);
+    ctx.bezierCurveTo(r() * w, r() * h, r() * w, r() * h, r() * w, r() * h); ctx.stroke();
+  }
+  return { texture: canvasTexture(c), aspect: w / h };
+}
+
+// ---------- Loading ----------
+const loader = new THREE.ImageLoader();
+
+async function loadArt(file) {
+  const img = await loader.loadAsync(encodeURI(file));
+  let source = img;
+  const big = Math.max(img.width, img.height);
+  if (big > MAX_TEX) {
+    const s = MAX_TEX / big;
+    const [c, ctx] = makeCanvas(Math.round(img.width * s), Math.round(img.height * s));
+    ctx.drawImage(img, 0, 0, c.width, c.height);
+    source = c;
+  }
+  const texture = new THREE.Texture(source);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  texture.needsUpdate = true;
+  return { texture, aspect: img.width / img.height };
+}
+
+async function loadManifest() {
+  try {
+    const res = await fetch('gallery.json', { cache: 'no-cache' });
+    if (!res.ok) throw new Error(res.statusText);
+    return await res.json();
+  } catch (err) {
+    console.warn('Could not load gallery.json, using demo art.', err);
+    return {};
+  }
+}
+
+// ---------- Shared materials ----------
+const frameMat = new THREE.MeshStandardMaterial({ color: 0x2a1f16, roughness: 0.45, metalness: 0.2 });
+const matMat = new THREE.MeshStandardMaterial({ color: 0xfbf8f2, roughness: 0.9 });
+const stoneMat = new THREE.MeshStandardMaterial({ color: 0xe6dcc9, roughness: 0.9 });
+const woodMat = new THREE.MeshStandardMaterial({ color: 0x8a6542, roughness: 0.7 });
+const shaftMat = new THREE.MeshBasicMaterial({
+  vertexColors: true, transparent: true, opacity: 0.035, blending: THREE.AdditiveBlending,
+  depthWrite: false, side: THREE.DoubleSide, toneMapped: false,
+});
+
+// Window designs are generated once per size and reused.
+const windowDesigns = new Map();
+function windowDesign(spec, n) {
+  if (!windowDesigns.has(spec)) {
+    windowDesigns.set(spec, Array.from({ length: VARIANTS }, (_, i) => {
+      const art = windowArt(spec, 1000 + i * 77 + spec.w * 13);
+      art.material = new THREE.MeshBasicMaterial({
+        map: art.full, transparent: true, alphaTest: 0.02, toneMapped: false,
+        color: spec.soft ? 0xd9d3c8 : 0xffffff, // dim the glass beside the artwork
+      });
+      art.patchMats = new Map();
+      return art;
+    }));
+  }
+  const list = windowDesigns.get(spec);
+  return list[n % list.length];
+}
+
+function patchGeometry(pts, uvs) {
+  const idx = [0, 1, 2, 0, 2, 3];
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(idx.flatMap((i) => [pts[i].x, pts[i].y, pts[i].z]), 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(idx.flatMap((i) => uvs[i]), 2));
+  return g;
+}
+
+function shaftGeometry(top, bottom, color) {
+  // 4 side faces joining the window rectangle to its footprint on the floor, fading toward the floor.
+  const pos = [], col = [];
+  const bright = color.clone(), dim = color.clone().multiplyScalar(0.15);
+  for (let i = 0; i < 4; i++) {
+    const j = (i + 1) % 4;
+    const quad = [[top[i], bright], [top[j], bright], [bottom[j], dim], [top[i], bright], [bottom[j], dim], [bottom[i], dim]];
+    for (const [p, c] of quad) { pos.push(p.x, p.y, p.z); col.push(c.r, c.g, c.b); }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  return g;
+}
+
+let windowCount = 0;
+// side: -1 left wall, 1 right wall, 0 end walls (no sunlight cast)
+function addWindow(spec, base, rotationY, side) {
+  const design = windowDesign(spec, windowCount++);
+  const h = spec.y1 - spec.y0;
+  const pad = 2 * design.margin; // the canvas extends past the window where the pattern escapes
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(spec.w + pad, h + pad), design.material);
+  mesh.position.set(base.x, (spec.y0 + spec.y1) / 2, base.z);
+  mesh.rotation.y = rotationY;
+  mesh.translateZ(0.015);
+  scene.add(mesh);
+  if (!side) return;
+
+  // Cast this window's glass onto the floor, once per sun shining through this wall.
+  mesh.updateMatrixWorld();
+  const local = [[-spec.w / 2, -h / 2, 0, 0], [spec.w / 2, -h / 2, 1, 0], [spec.w / 2, h / 2, 1, 1], [-spec.w / 2, h / 2, 0, 1]];
+  const corners = local.map(([x, y]) => new THREE.Vector3(x, y, 0).applyMatrix4(mesh.matrixWorld));
+  const uvs = local.map(([, , u, v]) => [u, v]);
+  for (const sun of SUNS) {
+    if (sun.side !== side) continue;
+    const floorPts = corners.map((p) => p.clone().addScaledVector(sun.dir, -p.y / sun.dir.y).setY(0.004));
+    const inside = floorPts.every((p) => Math.abs(p.x) < ROOM_W / 2 && p.z < room.zMax && p.z > room.zMin);
+    if (!inside) continue;
+
+    if (!design.patchMats.has(sun)) {
+      design.patchMats.set(sun, new THREE.MeshBasicMaterial({
+        map: design.light, color: new THREE.Color(0xffffff).lerp(new THREE.Color(sun.color), 0.35),
+        transparent: true, opacity: 0.42, depthWrite: false, toneMapped: false, side: THREE.DoubleSide,
+        polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
+      }));
+    }
+    scene.add(new THREE.Mesh(patchGeometry(floorPts, uvs), design.patchMats.get(sun)));
+    scene.add(new THREE.Mesh(shaftGeometry(corners, floorPts, new THREE.Color(sun.color)), shaftMat));
+  }
+}
+
+let tableGlass = null; // generated on first use, after the room style is known
+const jarMats = GLASS_COLORS.map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.15, transparent: true, opacity: 0.75 }));
+
+function addTable(x, z, i) {
+  const r = rng(i * 31 + 5);
+  const g = new THREE.Group();
+  g.position.set(x, 0, z);
+  const top = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.08, 3.4), woodMat);
+  top.position.y = 0.86;
+  g.add(top);
+  tableGlass ||= [0, 1, 2].map((k) => new THREE.MeshBasicMaterial({ map: tableGlassTexture(500 + k), color: 0xeeeeee, toneMapped: false }));
+  const glass = new THREE.Mesh(new THREE.PlaneGeometry(1.36, 3.2), tableGlass[i % tableGlass.length]);
+  glass.rotation.x = -Math.PI / 2;
+  glass.position.y = 0.91;
+  g.add(glass);
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.82, 0.08), woodMat);
+    leg.position.set(sx * 0.68, 0.41, sz * 1.6);
+    g.add(leg);
+  }
+  const shelf = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.04, 3.1), woodMat);
+  shelf.position.y = 0.25;
+  g.add(shelf);
+  const clutter = 3 + Math.floor(r() * 5);
+  for (let k = 0; k < clutter; k++) {
+    let m;
+    if (r() < 0.6) {
+      const rad = 0.035 + r() * 0.035, hh = 0.1 + r() * 0.15;
+      m = new THREE.Mesh(new THREE.CylinderGeometry(rad, rad, hh, 12), pick(jarMats, r));
+      m.position.y = 0.91 + hh / 2;
+    } else {
+      const bw = 0.1 + r() * 0.2, bh = 0.04 + r() * 0.06, bd = 0.1 + r() * 0.2;
+      m = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, bd), r() < 0.5 ? woodMat : stoneMat);
+      m.position.y = 0.91 + bh / 2;
+      m.rotation.y = r() * Math.PI;
+    }
+    m.position.x = (r() - 0.5) * 1.2;
+    m.position.z = (r() - 0.5) * 3.0;
+    g.add(m);
+  }
+  scene.add(g);
+  obstacles.push({ minX: x - 0.75, maxX: x + 0.75, minZ: z - 1.7, maxZ: z + 1.7 });
+}
+
+// ---------- Room ----------
+function buildRoom(length) {
+  const zMin = -length, zMax = 0;
+  const cz = (zMin + zMax) / 2;
+  room = { zMin, zMax };
+  bounds = { minX: -ROOM_W / 2 + 0.5, maxX: ROOM_W / 2 - 0.5, minZ: zMin + 0.5, maxZ: zMax - 0.5 };
+
+  const floorTex = floorTexture();
+  floorTex.repeat.set(ROOM_W / 4, length / 4);
+  const floor = new THREE.Mesh(
+    new THREE.PlaneGeometry(ROOM_W, length),
+    new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.5 })
+  );
+  floor.rotation.x = -Math.PI / 2;
+  floor.position.set(0, 0, cz);
+  scene.add(floor);
+
+  const wallTex = wallTexture();
+  const wall = (w, x, z, ry) => {
+    const t = wallTex.clone();
+    t.wrapS = THREE.RepeatWrapping;
+    t.repeat.set(w / 6, 1);
+    t.needsUpdate = true;
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, ROOM_H), new THREE.MeshStandardMaterial({ map: t, roughness: 0.95 }));
+    m.position.set(x, ROOM_H / 2, z); m.rotation.y = ry; scene.add(m);
+  };
+  wall(length, -ROOM_W / 2, cz, Math.PI / 2);
+  wall(length, ROOM_W / 2, cz, -Math.PI / 2);
+  wall(ROOM_W, 0, zMin, 0);
+  wall(ROOM_W, 0, zMax, Math.PI);
+
+  // No ceiling: the walls give way to a library tower spiraling up into the sky
+  buildTower(length, cz);
+
+  // Stone ledges: baseboard, string course between the window tiers, and cornice
+  for (const [y, hgt, d] of [[0.08, 0.16, 0.05], [TIER_Y, 0.2, 0.2], [ROOM_H - 0.1, 0.2, 0.25]]) {
+    for (const sx of [-1, 1]) {
+      const b = new THREE.Mesh(new THREE.BoxGeometry(d, hgt, length), stoneMat);
+      b.position.set(sx * (ROOM_W / 2 - d / 2), y, cz); scene.add(b);
+    }
+    for (const z of [zMin + d / 2, zMax - d / 2]) {
+      const b = new THREE.Mesh(new THREE.BoxGeometry(ROOM_W, hgt, d), stoneMat);
+      b.position.set(0, y, z); scene.add(b);
+    }
+  }
+
+  scene.add(new THREE.HemisphereLight(0xfff2dc, 0xcdb594, 2.4));
+  for (const sun of SUNS) {
+    const light = new THREE.DirectionalLight(sun.color, 0.5);
+    light.position.copy(sun.dir).multiplyScalar(-20);
+    scene.add(light);
+  }
+
+  // Long walls: a narrow window (both tiers) between every artwork slot,
+  // and a wide two-light window in the upper tier above every artwork.
+  const slots = Math.round((length - END_MARGIN * 2) / SLOT);
+  for (const side of [-1, 1]) {
+    const x = side * ROOM_W / 2;
+    const ry = side < 0 ? Math.PI / 2 : -Math.PI / 2;
+    for (let k = 0; k <= slots; k++) {
+      const z = -END_MARGIN - SLOT * k;
+      addWindow(LOWER, new THREE.Vector3(x, 0, z), ry, side);
+      addWindow(UPPER_NARROW, new THREE.Vector3(x, 0, z), ry, side);
+    }
+    for (let k = 0; k < slots; k++) {
+      const zc = -END_MARGIN - SLOT * (k + 0.5);
+      addWindow(UPPER_WIDE, new THREE.Vector3(x, 0, zc), ry, side);
+      for (const dz of [-1.52, 1.52]) { // pilasters framing the wide window
+        const p = new THREE.Mesh(new THREE.BoxGeometry(0.14, ROOM_H - TIER_Y, 0.3), stoneMat);
+        p.position.set(x - side * 0.07, (ROOM_H + TIER_Y) / 2, zc + dz);
+        scene.add(p);
+      }
+    }
+  }
+
+  // Far wall: rose window above the featured piece, flanked by tall windows
+  for (const x of [-4.4, 4.4]) addWindow(LOWER, new THREE.Vector3(x, 0, zMin), 0, 0);
+  for (const x of [-3.2, 3.2]) addWindow(UPPER_WIDE, new THREE.Vector3(x, 0, zMin), 0, 0);
+  const rose = new THREE.Mesh(
+    new THREE.PlaneGeometry(2.3 * ROSE_SCALE, 2.3 * ROSE_SCALE),
+    new THREE.MeshBasicMaterial({ map: roseWindowArt(31337), transparent: true, alphaTest: 0.02, toneMapped: false })
+  );
+  rose.position.set(0, 5.95, zMin + 0.015);
+  scene.add(rose);
+
+  // Entrance wall
+  for (const x of [-4.4, -1.8, 1.8, 4.4]) addWindow(LOWER, new THREE.Vector3(x, 0, zMax), Math.PI, 0);
+  for (const x of [-3.2, 0, 3.2]) addWindow(UPPER_WIDE, new THREE.Vector3(x, 0, zMax), Math.PI, 0);
+
+  // Glass-cutters' work tables in two rows, leaving a center aisle
+  let t = 0;
+  for (let z = -6; z > zMin + 4; z -= 7.5) {
+    addTable(-2.4, z, t++);
+    addTable(2.4, z - 1.5, t++);
+  }
+  return { zMin, zMax };
+}
+
+function hangArtwork(art, { texture, aspect }, position, rotationY, { hero = false } = {}) {
+  const group = new THREE.Group();
+  group.position.copy(position);
+  group.rotation.y = rotationY;
+
+  const maxH = hero ? MAX_ART_H * 1.15 : MAX_ART_H;
+  const maxW = hero ? MAX_ART_W * 1.4 : MAX_ART_W;
+  let h = maxH, w = h * aspect;
+  if (w > maxW) { w = maxW; h = w / aspect; }
+
+  const border = 0.08, matBorder = Math.min(w, h) * 0.06;
+  const frame = new THREE.Mesh(new THREE.BoxGeometry(w + 2 * (matBorder + border), h + 2 * (matBorder + border), 0.06), frameMat);
+  frame.position.set(0, ART_Y, 0.03);
+  group.add(frame);
+  const mat = new THREE.Mesh(new THREE.PlaneGeometry(w + 2 * matBorder, h + 2 * matBorder), matMat);
+  mat.position.set(0, ART_Y, 0.061);
+  group.add(mat);
+
+  const canvasMesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(w, h),
+    new THREE.MeshBasicMaterial({ map: texture, toneMapped: false })
+  );
+  canvasMesh.position.set(0, ART_Y, 0.063);
+  canvasMesh.userData.art = art;
+  group.add(canvasMesh);
+  paintings.push(canvasMesh);
+
+  const placard = new THREE.Mesh(new THREE.PlaneGeometry(0.4, 0.25), new THREE.MeshBasicMaterial({ map: placardTexture(art) }));
+  placard.position.set(w / 2 + matBorder + border + 0.32, 1.3, 0.01);
+  group.add(placard);
+
+  scene.add(group);
+}
+
+// ---------- Build gallery ----------
+async function buildGallery() {
+  const manifest = await loadManifest();
+  const title = manifest.title || 'The Gallery';
+  document.title = title;
+  document.getElementById('gallery-title').textContent = title;
+  document.getElementById('gallery-artist').textContent = manifest.artist || '';
+
+  let artworks = Array.isArray(manifest.artworks) ? manifest.artworks.filter((a) => a && a.file) : [];
+  const demo = artworks.length === 0;
+  if (demo) artworks = Array.from({ length: 9 }, (_, i) => ({ title: `Untitled No. ${i + 1}`, year: 'Demo', description: 'Placeholder piece. Add your own images to the art/ folder and run the manifest script.' }));
+
+  const [hero, ...rest] = artworks;
+  const perWall = Math.ceil(rest.length / 2);
+  const length = Math.max(17.5, perWall * SLOT + END_MARGIN * 2);
+  Object.assign(STYLE, manifest.roomStyle || {}); // optional overrides of the melting-glass controls
+  const t0 = performance.now();
+  const { zMin } = buildRoom(length);
+  console.info(`Room generated in ${Math.round(performance.now() - t0)}ms`);
+
+  // Gallery title on a stone plaque below the rose window
+  const titleTex = textTexture([
+    { text: title, font: '400 92px Georgia, serif', color: '#2a241e', x: 1024, y: 34, align: 'center' },
+    { text: manifest.artist || '', font: '500 40px system-ui, sans-serif', color: '#8a6526', x: 1024, y: 152, align: 'center' },
+  ], { width: 2048, height: 230, bg: '#efe6d4' });
+  const titleMesh = new THREE.Mesh(new THREE.PlaneGeometry(4.2, 0.47), new THREE.MeshBasicMaterial({ map: titleTex }));
+  titleMesh.position.set(0, 4.3, zMin + 0.02);
+  scene.add(titleMesh);
+
+  const placements = [];
+  placements.push({ art: hero, pos: new THREE.Vector3(0, 0, zMin + 0.01), rot: 0, hero: true });
+  rest.forEach((art, i) => {
+    const left = i % 2 === 0;
+    const slot = Math.floor(i / 2);
+    const z = -END_MARGIN - SLOT * (slot + 0.5);
+    placements.push(left
+      ? { art, pos: new THREE.Vector3(-ROOM_W / 2 + 0.01, 0, z), rot: Math.PI / 2 }
+      : { art, pos: new THREE.Vector3(ROOM_W / 2 - 0.01, 0, z), rot: -Math.PI / 2 });
+  });
+
+  await Promise.all(placements.map(async (p, i) => {
+    try {
+      const img = demo ? demoArt(i) : await loadArt(p.art.file);
+      hangArtwork(p.art, img, p.pos, p.rot, { hero: p.hero });
+    } catch (err) {
+      console.warn(`Failed to load ${p.art.file}`, err);
+    }
+  }));
+}
+
+// Start just inside the entrance, facing down the center aisle
+rig.position.set(0, 0, -1.2);
+
+// ---------- Collision ----------
+function blocked(x, z, pad = 0.35) {
+  return obstacles.some((o) => x > o.minX - pad && x < o.maxX + pad && z > o.minZ - pad && z < o.maxZ + pad);
+}
+function inBounds(p) {
+  return p.x > bounds.minX && p.x < bounds.maxX && p.z > bounds.minZ && p.z < bounds.maxZ;
+}
+
+// ---------- Desktop controls ----------
+const controls = new PointerLockControls(camera, document.body);
+const overlay = document.getElementById('overlay');
+const isTouch = window.matchMedia('(pointer: coarse)').matches;
+if (isTouch) document.body.classList.add('touch');
+
+document.getElementById('enter').addEventListener('click', () => {
+  if (isTouch) {
+    overlay.classList.add('hidden');
+    document.body.classList.add('exploring');
+  } else {
+    controls.lock();
+  }
+});
+controls.addEventListener('lock', () => { overlay.classList.add('hidden'); document.body.classList.add('exploring'); });
+controls.addEventListener('unlock', () => {
+  if (!renderer.xr.isPresenting) overlay.classList.remove('hidden');
+  document.body.classList.remove('exploring');
+});
+
+const keys = {};
+window.addEventListener('keydown', (e) => { keys[e.code] = true; });
+window.addEventListener('keyup', (e) => { keys[e.code] = false; });
+
+// ---------- Touch controls ----------
+let touchWalk = 0;
+const holdButton = (id, dir) => {
+  const el = document.getElementById(id);
+  el.addEventListener('pointerdown', (e) => { e.preventDefault(); touchWalk = dir; });
+  for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) el.addEventListener(ev, () => { touchWalk = 0; });
+};
+holdButton('walk-fwd', 1);
+holdButton('walk-back', -1);
+
+const lookEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+let lastTouch = null;
+renderer.domElement.addEventListener('touchstart', (e) => { const t = e.touches[0]; lastTouch = { x: t.clientX, y: t.clientY }; }, { passive: true });
+renderer.domElement.addEventListener('touchmove', (e) => {
+  if (!lastTouch) return;
+  const t = e.touches[0];
+  lookEuler.setFromQuaternion(camera.quaternion);
+  lookEuler.y += (t.clientX - lastTouch.x) * 0.005;
+  lookEuler.x = THREE.MathUtils.clamp(lookEuler.x + (t.clientY - lastTouch.y) * 0.005, -1.4, 1.4);
+  camera.quaternion.setFromEuler(lookEuler);
+  lastTouch = { x: t.clientX, y: t.clientY };
+}, { passive: true });
+renderer.domElement.addEventListener('touchend', () => { lastTouch = null; });
+
+// ---------- VR controllers: teleport + snap turn ----------
+const marker = new THREE.Mesh(
+  new THREE.RingGeometry(0.22, 0.28, 40).rotateX(-Math.PI / 2),
+  new THREE.MeshBasicMaterial({ color: 0xc9902c, transparent: true, opacity: 0.9 })
+);
+marker.visible = false;
+scene.add(marker);
+
+const floorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+const controllerModels = new XRControllerModelFactory();
+const controllers = [];
+const tmpMatrix = new THREE.Matrix4();
+const tmpRay = new THREE.Ray();
+const tmpVec = new THREE.Vector3();
+const UP = new THREE.Vector3(0, 1, 0);
+
+for (let i = 0; i < 2; i++) {
+  const controller = renderer.xr.getController(i);
+  controller.userData.aiming = false;
+  controller.userData.target = null;
+  controller.addEventListener('connected', (e) => { controller.userData.source = e.data; });
+  controller.addEventListener('disconnected', () => { controller.userData.source = null; });
+  controller.addEventListener('selectstart', () => { controller.userData.aiming = true; });
+  controller.addEventListener('selectend', () => {
+    controller.userData.aiming = false;
+    const target = controller.userData.target;
+    if (target) {
+      const head = camera.getWorldPosition(tmpVec);
+      rig.position.x += target.x - head.x;
+      rig.position.z += target.z - head.z;
+    }
+    controller.userData.target = null;
+  });
+  const line = new THREE.Line(
+    new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0, -1)]),
+    new THREE.LineBasicMaterial({ color: 0xc9902c, transparent: true, opacity: 0.7 })
+  );
+  line.scale.z = 6;
+  controller.add(line);
+  rig.add(controller);
+
+  const grip = renderer.xr.getControllerGrip(i);
+  grip.add(controllerModels.createControllerModel(grip));
+  rig.add(grip);
+  controllers.push(controller);
+}
+
+let snapLatched = false;
+function updateVR() {
+  marker.visible = false;
+  let turn = 0;
+  for (const c of controllers) {
+    c.userData.target = null;
+    if (c.userData.aiming) {
+      tmpMatrix.identity().extractRotation(c.matrixWorld);
+      tmpRay.origin.setFromMatrixPosition(c.matrixWorld);
+      tmpRay.direction.set(0, 0, -1).applyMatrix4(tmpMatrix);
+      const hit = tmpRay.intersectPlane(floorPlane, new THREE.Vector3());
+      if (hit && inBounds(hit) && !blocked(hit.x, hit.z, 0.2) && hit.distanceTo(tmpRay.origin) < 15) {
+        c.userData.target = hit;
+        marker.position.copy(hit).setY(0.01);
+        marker.visible = true;
+      }
+    }
+    const axes = c.userData.source?.gamepad?.axes;
+    if (axes && axes.length >= 4 && Math.abs(axes[2]) > Math.abs(turn)) turn = axes[2];
+  }
+  if (Math.abs(turn) > 0.7 && !snapLatched) {
+    snapLatched = true;
+    const angle = -Math.sign(turn) * (Math.PI / 6);
+    const pivot = camera.getWorldPosition(new THREE.Vector3());
+    rig.position.sub(pivot).applyAxisAngle(UP, angle).add(pivot);
+    rig.rotation.y += angle;
+  } else if (Math.abs(turn) < 0.3) {
+    snapLatched = false;
+  }
+}
+
+renderer.xr.addEventListener('sessionstart', () => {
+  overlay.classList.add('hidden');
+  if (controls.isLocked) controls.unlock();
+});
+renderer.xr.addEventListener('sessionend', () => {
+  camera.position.set(0, EYE, 0);
+  rig.rotation.set(0, 0, 0);
+  overlay.classList.remove('hidden');
+});
+
+// ---------- Info HUD ----------
+const info = document.getElementById('info');
+const infoTitle = document.getElementById('info-title');
+const infoYear = document.getElementById('info-year');
+const infoDesc = document.getElementById('info-desc');
+const raycaster = new THREE.Raycaster();
+raycaster.far = 7;
+const center = new THREE.Vector2(0, 0);
+let shownArt = null, frame = 0;
+
+function updateHUD() {
+  if (++frame % 6) return;
+  raycaster.setFromCamera(center, camera);
+  const art = raycaster.intersectObjects(paintings, false)[0]?.object.userData.art || null;
+  if (art === shownArt) return;
+  shownArt = art;
+  if (art) {
+    infoTitle.textContent = art.title || 'Untitled';
+    infoYear.textContent = art.year || '';
+    infoDesc.textContent = art.description || '';
+  }
+  info.classList.toggle('show', !!art);
+}
+
+// ---------- Loop ----------
+const clock = new THREE.Clock();
+const fwd = new THREE.Vector3(), right = new THREE.Vector3(), move = new THREE.Vector3();
+
+function updateWalk(dt) {
+  const active = controls.isLocked || document.body.classList.contains('exploring');
+  if (!active) return;
+  const f = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0) + touchWalk;
+  const s = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
+  if (!f && !s) return;
+  camera.getWorldDirection(fwd).setY(0).normalize();
+  right.crossVectors(fwd, UP);
+  move.set(0, 0, 0).addScaledVector(fwd, f).addScaledVector(right, s).normalize();
+  const speed = keys.ShiftLeft || keys.ShiftRight ? RUN : WALK;
+  move.multiplyScalar(speed * dt);
+  // Move each axis separately so you slide along tables instead of sticking
+  const nx = THREE.MathUtils.clamp(rig.position.x + move.x, bounds.minX, bounds.maxX);
+  if (!blocked(nx, rig.position.z)) rig.position.x = nx;
+  const nz = THREE.MathUtils.clamp(rig.position.z + move.z, bounds.minZ, bounds.maxZ);
+  if (!blocked(rig.position.x, nz)) rig.position.z = nz;
+}
+
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 0.1);
+  if (renderer.xr.isPresenting) {
+    updateVR();
+  } else {
+    updateWalk(dt);
+    updateHUD();
+  }
+  renderer.render(scene, camera);
+});
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+buildGallery();
