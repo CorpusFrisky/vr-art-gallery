@@ -2,6 +2,7 @@
 // Scans art/ and updates gallery.json. Each folder in art/ is one room:
 //   art/post_impressionism/*.png  -> the main stained-glass hall
 //   art/cave/*.png                -> the cave (any folder with "cave" in its name)
+//   art/byzantine/*.png           -> the Byzantine room ("byzant" in its name)
 // Room names/styles and artwork titles/descriptions you've written are kept; new images get
 // a title from their filename.
 import { readdir, readFile, writeFile } from 'node:fs/promises';
@@ -41,7 +42,7 @@ for (const folder of order) {
   const room = oldRooms.find((r) => r.folder === folder) || {
     folder,
     name: prettify(folder),
-    style: /cave/i.test(folder) ? 'cave' : 'melting-glass',
+    style: /cave/i.test(folder) ? 'cave' : /byzant/i.test(folder) ? 'byzantine' : 'melting-glass',
     artworks: [],
   };
   const files = (await readdir(path.join(artDir, folder))).filter((f) => IMAGE.test(f)).sort(byName).map((f) => `art/${folder}/${f}`);

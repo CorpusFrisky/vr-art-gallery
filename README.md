@@ -6,10 +6,11 @@ A virtual gallery hall for your artwork. It works in a desktop browser, on a pho
 
 ## Add your art
 
-You start in the **lobby** (built in `lobby.js`). It has a ticket kiosk, a roped-off staircase up to a level that's coming soon, and a glass wall looking out on a park you can't walk to. Each folder in `art/` is a room off the lobby:
+You start in the **lobby** (built in `lobby.js`). It has a ticket kiosk, a roped-off staircase up to a level that's coming soon, and a glass wall looking out on a park you can't walk to. Each folder in `art/` is a room:
 
-- `art/post_impressionism/` is the stained-glass hall, through the archway at one end.
-- `art/cave/` is the cave, down the tunnel at the other end. Any folder with "cave" in its name gets the cave style.
+- `art/byzantine/` is the Byzantine room (`byzantine.js`), through the archway behind the lobby. Any folder with "byzant" in its name gets this style. It has three or more domed bays and adds bays as you add pieces, two per bay.
+- `art/cave/` is the cave, down the tunnel at the lobby's other end. Any folder with "cave" in its name gets the cave style.
+- `art/post_impressionism/` is the stained-glass hall, through a second tunnel out the far side of the cave.
 
 To add art:
 

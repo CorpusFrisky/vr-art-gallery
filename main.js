@@ -5,6 +5,7 @@ import { XRControllerModelFactory } from 'three/addons/webxr/XRControllerModelFa
 import { OBB } from 'three/addons/math/OBB.js';
 import { buildCave, doorwayPath, CAVE } from './cave.js';
 import { buildLobby, LOBBY } from './lobby.js';
+import { buildByzantine } from './byzantine.js';
 import { museumMap, addToMap, drawMap } from './map.js';
 import {
   STYLE, scaleStyle, rng, pick, makeCanvas, densify, polyPath, archPoints, circlePoints, makeWarp, paintGlass, bleedMask,
@@ -59,6 +60,18 @@ const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x0a0807); // only seen through gaps (e.g. in the cave)
 scene.fog = new THREE.Fog(0xf1e6d2, 45, 130);
 
+// Where room-building code puts things: usually the scene. While the stained-glass hall is being
+// built, it's the hall's own group, which is turned around and moved past the far side of the cave.
+let stage = scene;
+// A rect in the stage's own coordinates, converted to world coordinates (for walking and the map)
+function worldRect(r) {
+  stage.updateMatrixWorld(true);
+  const pts = [[r.minX, r.minZ], [r.maxX, r.minZ], [r.maxX, r.maxZ], [r.minX, r.maxZ]]
+    .map(([x, z]) => new THREE.Vector3(x, 0, z).applyMatrix4(stage.matrixWorld));
+  const xs = pts.map((v) => v.x), zs = pts.map((v) => v.z);
+  return { ...r, minX: Math.min(...xs), maxX: Math.max(...xs), minZ: Math.min(...zs), maxZ: Math.max(...zs) };
+}
+
 // The rig is what moves around; the camera (and VR controllers) live inside it.
 const rig = new THREE.Group();
 scene.add(rig);
@@ -74,7 +87,7 @@ const artRoom = new Map(); // artwork file -> room name (for the map's list)
 let galleryTitle = 'The Gallery';
 const obstacles = [];  // tables etc. you can't walk through (x/z boxes)
 const walkable = [];  // regions you can stand in: rects and ellipses (gallery, tunnel, cave)
-let caveUpdate = null;
+let caveUpdate = null, byzUpdate = null;
 let room = { zMin: 0, zMax: 0 };
 
 // ---------- Helpers ----------
@@ -424,7 +437,7 @@ function buildTower(length, cz) {
   geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
   geo.setIndex(idx);
   geo.computeVertexNormals();
-  scene.add(new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
+  stage.add(new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
     map: bookshelfTexture(), vertexColors: true, side: THREE.DoubleSide, roughness: 0.85,
   })));
 
@@ -444,7 +457,7 @@ function buildTower(length, cz) {
       right.push(p.clone().addScaledVector(tangent, 0.4));
     }
     for (const rail of [left, right]) {
-      scene.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(rail), steps * 2, 0.07, 8), ladderMat));
+      stage.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(rail), steps * 2, 0.07, 8), ladderMat));
     }
     const rungs = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.045, 0.045, 1, 6), ladderMat, steps + 1);
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), dir = new THREE.Vector3(), mid = new THREE.Vector3();
@@ -456,7 +469,7 @@ function buildTower(length, cz) {
       m.compose(mid, q, new THREE.Vector3(1, len, 1));
       rungs.setMatrixAt(k, m);
     }
-    scene.add(rungs);
+    stage.add(rungs);
   };
   addLadder(0.03, 0.0, 0.6);    // right side of the hall, from the ledge
   addLadder(0.5, 0.18, 0.97);   // left side, most of the way to the sky
@@ -475,7 +488,7 @@ function buildTower(length, cz) {
   const ledge = new THREE.Mesh(new THREE.ShapeGeometry(outline), new THREE.MeshStandardMaterial({ color: 0x6b4526, roughness: 0.8, side: THREE.DoubleSide }));
   ledge.rotation.x = -Math.PI / 2;
   ledge.position.y = ROOM_H;
-  scene.add(ledge);
+  stage.add(ledge);
 
   // The sky
   const top = ringAt(1);
@@ -485,7 +498,7 @@ function buildTower(length, cz) {
   );
   sky.rotation.x = Math.PI / 2;
   sky.position.set(top.cx, top.y + 0.3, top.cz);
-  scene.add(sky);
+  stage.add(sky);
 
   // A beam of light falling from the sky into the hall, and the pool it makes on the floor
   const from = new THREE.Vector3(top.cx, top.y, top.cz), to = new THREE.Vector3(0, 0, cz);
@@ -496,14 +509,14 @@ function buildTower(length, cz) {
   );
   beam.position.copy(from).add(to).multiplyScalar(0.5);
   beam.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), from.clone().sub(to).normalize());
-  scene.add(hideable(beam));
+  stage.add(hideable(beam));
   const pool = new THREE.Mesh(
     new THREE.CircleGeometry(TOWER_R * 1.1, 48),
     new THREE.MeshBasicMaterial({ map: softDiscTexture(), transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false })
   );
   pool.rotation.x = -Math.PI / 2;
   pool.position.set(0, 0.006, cz);
-  scene.add(pool);
+  stage.add(pool);
 }
 
 function floorTexture() {
@@ -682,6 +695,7 @@ async function loadManifest() {
 
 // ---------- Shared materials ----------
 const frameMat = new THREE.MeshStandardMaterial({ color: 0x2a1f16, roughness: 0.45, metalness: 0.2 });
+const iconFrameMat = new THREE.MeshStandardMaterial({ color: 0xd4a43c, roughness: 0.3, metalness: 0.75 }); // gold, for the Byzantine room
 const matMat = new THREE.MeshStandardMaterial({ color: 0xfbf8f2, roughness: 0.9 });
 const stoneMat = new THREE.MeshStandardMaterial({ color: 0xe6dcc9, roughness: 0.9 });
 const woodMat = new THREE.MeshStandardMaterial({ color: 0x8a6542, roughness: 0.7 });
@@ -698,7 +712,7 @@ function windowDesign(spec, n) {
       const art = windowArt(spec, 1000 + i * 77 + spec.w * 13);
       art.material = new THREE.MeshBasicMaterial({
         map: art.full, transparent: true, alphaTest: 0.02, toneMapped: false,
-        color: spec.soft ? 0xd9d3c8 : 0xffffff, // dim the glass beside the artwork
+        color: spec.soft ? 0xb3ada3 : 0xd2cbbf, // (the glass beside the artwork is dimmer still)
       });
       art.patchMats = new Map();
       return art;
@@ -741,13 +755,13 @@ function addWindow(spec, base, rotationY, side) {
   mesh.position.set(base.x, (spec.y0 + spec.y1) / 2, base.z);
   mesh.rotation.y = rotationY;
   mesh.translateZ(0.015);
-  scene.add(hideable(mesh));
+  stage.add(hideable(mesh));
   if (!side) return;
 
   // Cast this window's glass onto the floor, once per sun shining through this wall.
-  mesh.updateMatrixWorld();
+  mesh.updateMatrix(); // (in the stage's own coordinates)
   const local = [[-spec.w / 2, -h / 2, 0, 0], [spec.w / 2, -h / 2, 1, 0], [spec.w / 2, h / 2, 1, 1], [-spec.w / 2, h / 2, 0, 1]];
-  const corners = local.map(([x, y]) => new THREE.Vector3(x, y, 0).applyMatrix4(mesh.matrixWorld));
+  const corners = local.map(([x, y]) => new THREE.Vector3(x, y, 0).applyMatrix4(mesh.matrix));
   const uvs = local.map(([, , u, v]) => [u, v]);
   for (const sun of SUNS) {
     if (sun.side !== side) continue;
@@ -758,12 +772,12 @@ function addWindow(spec, base, rotationY, side) {
     if (!design.patchMats.has(sun)) {
       design.patchMats.set(sun, new THREE.MeshBasicMaterial({
         map: design.light, color: new THREE.Color(0xffffff).lerp(new THREE.Color(sun.color), 0.35),
-        transparent: true, opacity: 0.42, depthWrite: false, toneMapped: false, side: THREE.DoubleSide,
+        transparent: true, opacity: 0.3, depthWrite: false, toneMapped: false, side: THREE.DoubleSide,
         polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
       }));
     }
-    scene.add(new THREE.Mesh(patchGeometry(floorPts, uvs), design.patchMats.get(sun)));
-    scene.add(hideable(new THREE.Mesh(shaftGeometry(corners, floorPts, new THREE.Color(sun.color)), shaftMat)));
+    stage.add(new THREE.Mesh(patchGeometry(floorPts, uvs), design.patchMats.get(sun)));
+    stage.add(hideable(new THREE.Mesh(shaftGeometry(corners, floorPts, new THREE.Color(sun.color)), shaftMat)));
   }
 }
 
@@ -777,7 +791,7 @@ function addTable(x, z, i) {
   const top = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.08, 3.4), woodMat);
   top.position.y = 0.86;
   g.add(top);
-  tableGlass ||= [0, 1, 2].map((k) => new THREE.MeshBasicMaterial({ map: tableGlassTexture(500 + k), color: 0xeeeeee, toneMapped: false }));
+  tableGlass ||= [0, 1, 2].map((k) => new THREE.MeshBasicMaterial({ map: tableGlassTexture(500 + k), color: 0xc4bcae, toneMapped: false }));
   const glass = new THREE.Mesh(new THREE.PlaneGeometry(1.36, 3.2), tableGlass[i % tableGlass.length]);
   glass.rotation.x = -Math.PI / 2;
   glass.position.y = 0.91;
@@ -807,8 +821,8 @@ function addTable(x, z, i) {
     m.position.z = (r() - 0.5) * 3.0;
     g.add(m);
   }
-  scene.add(hideable(g));
-  obstacles.push({ minX: x - 0.75, maxX: x + 0.75, minZ: z - 1.7, maxZ: z + 1.7 });
+  stage.add(hideable(g));
+  obstacles.push(worldRect({ minX: x - 0.75, maxX: x + 0.75, minZ: z - 1.7, maxZ: z + 1.7 }));
 }
 
 // ---------- Room ----------
@@ -816,7 +830,7 @@ function buildRoom(length, doorway = null) { // doorway: the connected room, if 
   const zMin = -length, zMax = 0;
   const cz = (zMin + zMax) / 2;
   room = { zMin, zMax };
-  walkable.push({ type: 'rect', minX: -ROOM_W / 2 + 0.5, maxX: ROOM_W / 2 - 0.5, minZ: zMin + 0.5, maxZ: zMax - 0.5 });
+  walkable.push(worldRect({ type: 'rect', minX: -ROOM_W / 2 + 0.5, maxX: ROOM_W / 2 - 0.5, minZ: zMin + 0.5, maxZ: zMax - 0.5 }));
 
   const floorTex = floorTexture();
   floorTex.repeat.set(ROOM_W / 4, length / 4);
@@ -826,7 +840,7 @@ function buildRoom(length, doorway = null) { // doorway: the connected room, if 
   );
   floor.rotation.x = -Math.PI / 2;
   floor.position.set(0, 0, cz);
-  scene.add(floor);
+  stage.add(floor);
 
   const wallTex = wallTexture();
   const wall = (w, x, z, ry) => {
@@ -835,7 +849,7 @@ function buildRoom(length, doorway = null) { // doorway: the connected room, if 
     t.repeat.set(w / 6, 1);
     t.needsUpdate = true;
     const m = new THREE.Mesh(new THREE.PlaneGeometry(w, ROOM_H), new THREE.MeshStandardMaterial({ map: t, roughness: 0.95 }));
-    m.position.set(x, ROOM_H / 2, z); m.rotation.y = ry; scene.add(m);
+    m.position.set(x, ROOM_H / 2, z); m.rotation.y = ry; stage.add(m);
   };
   wall(length, -ROOM_W / 2, cz, Math.PI / 2);
   wall(length, ROOM_W / 2, cz, -Math.PI / 2);
@@ -855,21 +869,21 @@ function buildRoom(length, doorway = null) { // doorway: the connected room, if 
     const m = new THREE.Mesh(new THREE.ShapeGeometry(shape, 24), new THREE.MeshStandardMaterial({ map: t, roughness: 0.95, side: THREE.DoubleSide }));
     m.position.set(0, 0, zMax);
     m.rotation.y = Math.PI;
-    scene.add(m);
+    stage.add(m);
     // Rough stone surround, and a plaque naming the room beyond
     const surround = doorwayPath(new THREE.Shape(), 0.28);
     surround.holes.push(doorwayPath(new THREE.Path()));
     const frame = new THREE.Mesh(new THREE.ShapeGeometry(surround, 24), stoneMat);
     frame.position.set(0, 0, zMax - 0.03);
     frame.rotation.y = Math.PI;
-    scene.add(frame);
+    stage.add(frame);
     const sign = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 0.32), new THREE.MeshBasicMaterial({
       map: textTexture([{ text: doorway.name || 'The next room', font: '500 64px Georgia, serif', color: '#efe2c6', x: 1024, y: 52, align: 'center' }],
         { width: 2048, height: 252, bg: '#2a211a' }),
     }));
     sign.position.set(0, 3.25, zMax - 0.035);
     sign.rotation.y = Math.PI;
-    scene.add(hideable(sign));
+    stage.add(hideable(sign));
   }
 
   // No ceiling: the walls give way to a library tower spiraling up into the sky
@@ -879,25 +893,25 @@ function buildRoom(length, doorway = null) { // doorway: the connected room, if 
   for (const [y, hgt, d] of [[0.08, 0.16, 0.05], [TIER_Y, 0.2, 0.2], [ROOM_H - 0.1, 0.2, 0.25]]) {
     for (const sx of [-1, 1]) {
       const b = new THREE.Mesh(new THREE.BoxGeometry(d, hgt, length), stoneMat);
-      b.position.set(sx * (ROOM_W / 2 - d / 2), y, cz); scene.add(b);
+      b.position.set(sx * (ROOM_W / 2 - d / 2), y, cz); stage.add(b);
     }
     for (const z of [zMin + d / 2, zMax - d / 2]) {
       if (doorway && z > cz && y < 1) { // the baseboard stops either side of the doorway
         const w = ROOM_W / 2 - CAVE.DOOR_HALF - 0.28;
         for (const sx of [-1, 1]) {
           const b = new THREE.Mesh(new THREE.BoxGeometry(w, hgt, d), stoneMat);
-          b.position.set(sx * (ROOM_W / 2 - w / 2), y, z); scene.add(b);
+          b.position.set(sx * (ROOM_W / 2 - w / 2), y, z); stage.add(b);
         }
         continue;
       }
       const b = new THREE.Mesh(new THREE.BoxGeometry(ROOM_W, hgt, d), stoneMat);
-      b.position.set(0, y, z); scene.add(b);
+      b.position.set(0, y, z); stage.add(b);
     }
   }
 
-  scene.add(new THREE.HemisphereLight(0xfff2dc, 0xcdb594, 2.4));
+  scene.add(new THREE.HemisphereLight(0xfff2dc, 0xcdb594, 1.5));
   for (const sun of SUNS) {
-    const light = new THREE.DirectionalLight(sun.color, 0.5);
+    const light = new THREE.DirectionalLight(sun.color, 0.3);
     light.position.copy(sun.dir).multiplyScalar(-20);
     scene.add(light);
   }
@@ -919,7 +933,7 @@ function buildRoom(length, doorway = null) { // doorway: the connected room, if 
       for (const dz of [-1.52, 1.52]) { // pilasters framing the wide window
         const p = new THREE.Mesh(new THREE.BoxGeometry(0.14, ROOM_H - TIER_Y, 0.3), stoneMat);
         p.position.set(x - side * 0.07, (ROOM_H + TIER_Y) / 2, zc + dz);
-        scene.add(hideable(p));
+        stage.add(hideable(p));
       }
     }
   }
@@ -929,10 +943,10 @@ function buildRoom(length, doorway = null) { // doorway: the connected room, if 
   for (const x of [-3.2, 3.2]) addWindow(UPPER_WIDE, new THREE.Vector3(x, 0, zMin), 0, 0);
   const rose = new THREE.Mesh(
     new THREE.PlaneGeometry(2.3 * ROSE_SCALE, 2.3 * ROSE_SCALE),
-    new THREE.MeshBasicMaterial({ map: roseWindowArt(31337), transparent: true, alphaTest: 0.02, toneMapped: false })
+    new THREE.MeshBasicMaterial({ map: roseWindowArt(31337), color: 0xd2cbbf, transparent: true, alphaTest: 0.02, toneMapped: false })
   );
   rose.position.set(0, 5.95, zMin + 0.015);
-  scene.add(hideable(rose));
+  stage.add(hideable(rose));
 
   // Entrance wall
   for (const x of doorway ? [-4.4, -2.4, 2.4, 4.4] : [-4.4, -1.8, 1.8, 4.4]) addWindow(LOWER, new THREE.Vector3(x, 0, zMax), Math.PI, 0);
@@ -947,7 +961,7 @@ function buildRoom(length, doorway = null) { // doorway: the connected room, if 
   return { zMin, zMax };
 }
 
-function hangArtwork(art, { texture, aspect }, position, rotationY, { hero = false } = {}) {
+function hangArtwork(art, { texture, aspect }, position, rotationY, { hero = false, parent = scene, frameMaterial = frameMat, artY = ART_Y } = {}) {
   const group = new THREE.Group();
   group.position.copy(position);
   group.rotation.y = rotationY;
@@ -961,10 +975,10 @@ function hangArtwork(art, { texture, aspect }, position, rotationY, { hero = fal
   const border = 0.08, matBorder = Math.min(w, h) * 0.06;
   const outerW = w + 2 * (matBorder + border), outerH = h + 2 * (matBorder + border);
   const piece = new THREE.Group();
-  piece.position.set(0, ART_Y, 0);
+  piece.position.set(0, artY, 0);
   group.add(piece);
 
-  const frame = new THREE.Mesh(new THREE.BoxGeometry(outerW, outerH, 0.06), frameMat.clone());
+  const frame = new THREE.Mesh(new THREE.BoxGeometry(outerW, outerH, 0.06), frameMaterial.clone());
   frame.position.z = 0.03;
   piece.add(frame);
   const mat = new THREE.Mesh(new THREE.PlaneGeometry(w + 2 * matBorder, h + 2 * matBorder), matMat.clone());
@@ -992,7 +1006,7 @@ function hangArtwork(art, { texture, aspect }, position, rotationY, { hero = fal
   group.add(placard);
   addHeldPlacard(piece, art, outerW, outerH, placard);
 
-  scene.add(hideable(group));
+  parent.add(hideable(group));
   boundsOf(group); // measure it now, while the piece is still on the wall
   return piece;
 }
@@ -1100,53 +1114,80 @@ async function buildGallery() {
   document.getElementById('gallery-artist').textContent = manifest.artist || '';
 
   galleryTitle = title;
-  // Rooms: each folder in art/ (see scripts/build-manifest.mjs). The stained-glass hall is the
-  // main room; a cave room connects through a doorway in its entrance wall.
+  // Rooms: each folder in art/ (see scripts/build-manifest.mjs). The layout, front to back:
+  //   Byzantine room (z < 0) ← lobby (0..14) → tunnel → cave → tunnel → stained-glass hall
   const rooms = Array.isArray(manifest.rooms) ? manifest.rooms
     : [{ style: 'melting-glass', artworks: manifest.artworks || [], roomStyle: manifest.roomStyle }];
-  const hall = rooms.find((r) => r.style !== 'cave') || { artworks: [] };
+  const hall = rooms.find((r) => r.style === 'melting-glass') || { artworks: [] };
   const caveRoom = rooms.find((r) => r.style === 'cave');
+  const byzRoom = rooms.find((r) => r.style === 'byzantine') || { name: 'Part 3 · Byzantine Mosaics ↔ Early Diffusion', artworks: [] };
+  const hallName = hall.name || 'The Hall', caveName = caveRoom ? caveRoom.name || 'The Cave' : null;
+  const byzName = byzRoom.name || 'The Byzantine Room';
   let artworks = (hall.artworks || []).filter((a) => a && a.file);
   const demo = artworks.length === 0;
   if (demo) artworks = Array.from({ length: 9 }, (_, i) => ({ title: `Untitled No. ${i + 1}`, year: 'Demo', description: 'Placeholder piece. Add your own images to the art/ folder and run the manifest script.' }));
-
-  const [hero, ...rest] = artworks;
-  const perWall = Math.ceil(rest.length / 2);
-  const length = Math.max(17.5, perWall * SLOT + END_MARGIN * 2);
-  Object.assign(STYLE, hall.roomStyle || manifest.roomStyle || {}); // optional overrides of the melting-glass controls
+  const byzArt = (byzRoom.artworks || []).filter((a) => a && a.file);
   const t0 = performance.now();
-  // The hall's archway leads into the lobby, where you start; the cave is off the lobby's far end.
-  const { zMin, zMax } = buildRoom(length, { name: 'Lobby' });
-  addToMap({
-    rooms: [{ name: hall.name || 'The Hall', shape: { type: 'rect', minX: -ROOM_W / 2, maxX: ROOM_W / 2, minZ: zMin, maxZ: zMax }, fill: 'hall' }],
-    features: [
-      ...[-1, 1].map((sx) => ({ kind: 'stained-glass', shape: { type: 'line', pts: [[sx * ROOM_W / 2, zMin], [sx * ROOM_W / 2, zMax]] } })),
-      ...obstacles.map((o) => ({ kind: 'table', shape: { type: 'rect', ...o } })), // so far, only the hall's tables
-    ],
-  });
-  for (const a of hall.artworks || []) artRoom.set(a.file, hall.name || 'The Hall');
+
+  // The Byzantine room, behind the lobby
+  const byz = buildByzantine(scene, { z0: 0, name: byzName, artCount: byzArt.length, hideable, lobbyName: 'Lobby' });
+  walkable.push(...byz.walkable);
+  obstacles.push(...byz.obstacles);
+  addToMap(byz.map);
+  byzUpdate = byz.update;
+  for (const a of byzArt) artRoom.set(a.file, byzName);
+
+  // The lobby, where you start
   const lobby = buildLobby(scene, {
-    z0: zMax, hallName: hall.name || 'The Hall', caveName: caveRoom ? caveRoom.name || 'The Cave' : null,
+    z0: 0, hallName: byzName, caveName: caveName || hallName,
     onTicket: () => dispenseMap(lobby.ticketSlot, lobby.ticketOut),
   });
   addToMap(lobby.map);
   walkable.push(...lobby.walkable);
   obstacles.push(...lobby.obstacles);
   clickables.push(...lobby.clickables);
-  let cavePlacements = [];
+
+  // The cave, off the lobby's far end, with a second tunnel out the far side
+  let cavePlacements = [], hallEntranceZ = LOBBY.D;
   if (caveRoom) {
     const caveArt = (caveRoom.artworks || []).filter((a) => a && a.file);
-    const cave = buildCave(scene, { doorZ: zMax + LOBBY.D, paintingCount: caveArt.length, hideable, obstacles });
+    const cave = buildCave(scene, { doorZ: LOBBY.D, exitLength: 6, paintingCount: caveArt.length, hideable, obstacles });
     walkable.push(...cave.walkable);
     caveUpdate = cave.update;
-    cave.map.rooms[0].name = caveRoom.name || 'The Cave';
+    cave.map.rooms[0].name = caveName;
     addToMap(cave.map);
-    for (const a of caveArt) artRoom.set(a.file, caveRoom.name || 'The Cave');
+    hallEntranceZ = cave.exitZ;
+    for (const a of caveArt) artRoom.set(a.file, caveName);
     cavePlacements = caveArt.map((art, i) => async () => {
       hangCavePainting(art, await loadArt(art.file), cave.anchors[i], cave.paintingMaterial).userData.order = 1000 + i;
     });
   }
-  console.info(`Rooms generated in ${Math.round(performance.now() - t0)}ms`);
+
+  // The stained-glass hall, past the cave. It's built in its own coordinates (entrance at z = 0,
+  // extending toward -z), then turned around and moved so its entrance meets the cave's exit tunnel.
+  const [hero, ...rest] = artworks;
+  const perWall = Math.ceil(rest.length / 2);
+  const length = Math.max(17.5, perWall * SLOT + END_MARGIN * 2);
+  Object.assign(STYLE, hall.roomStyle || manifest.roomStyle || {}); // optional overrides of the melting-glass controls
+  const hallGroup = new THREE.Group();
+  hallGroup.rotation.y = Math.PI;
+  hallGroup.position.set(0, 0, hallEntranceZ);
+  scene.add(hallGroup);
+  hallGroup.updateMatrixWorld(true);
+  stage = hallGroup;
+  const tablesBefore = obstacles.length;
+  const { zMin, zMax } = buildRoom(length, { name: caveName ? `← ${caveName}` : '← Lobby' });
+  addToMap({
+    rooms: [{ name: hallName, shape: { type: 'rect', ...worldRect({ minX: -ROOM_W / 2, maxX: ROOM_W / 2, minZ: zMin, maxZ: zMax }) }, fill: 'hall' }],
+    features: [
+      ...[-1, 1].map((sx) => {
+        const r = worldRect({ minX: sx * ROOM_W / 2, maxX: sx * ROOM_W / 2, minZ: zMin, maxZ: zMax });
+        return { kind: 'stained-glass', shape: { type: 'line', pts: [[r.minX, r.minZ], [r.minX, r.maxZ]] } };
+      }),
+      ...obstacles.slice(tablesBefore).map((o) => ({ kind: 'table', shape: { type: 'rect', ...o } })),
+    ],
+  });
+  for (const a of hall.artworks || []) artRoom.set(a.file, hallName);
 
   // Gallery title on a stone plaque below the rose window
   const titleTex = textTexture([
@@ -1155,7 +1196,9 @@ async function buildGallery() {
   ], { width: 2048, height: 230, bg: '#efe6d4' });
   const titleMesh = new THREE.Mesh(new THREE.PlaneGeometry(4.2, 0.47), new THREE.MeshBasicMaterial({ map: titleTex }));
   titleMesh.position.set(0, 4.3, zMin + 0.02);
-  scene.add(hideable(titleMesh));
+  hallGroup.add(hideable(titleMesh));
+  stage = scene;
+  console.info(`Rooms generated in ${Math.round(performance.now() - t0)}ms`);
 
   const placements = [];
   placements.push({ art: hero, pos: new THREE.Vector3(0, 0, zMin + 0.01), rot: 0, hero: true });
@@ -1168,15 +1211,26 @@ async function buildGallery() {
       : { art, pos: new THREE.Vector3(ROOM_W / 2 - 0.01, 0, z), rot: -Math.PI / 2 });
   });
 
-  await Promise.all(placements.map(async (p, i) => {
-    try {
-      const img = demo ? demoArt(i) : await loadArt(p.art.file);
-      hangArtwork(p.art, img, p.pos, p.rot, { hero: p.hero }).userData.order = i;
-    } catch (err) {
-      console.warn(`Failed to load ${p.art.file}`, err);
-    }
-  }));
-  await Promise.all(cavePlacements.map((hang) => hang().catch((err) => console.warn('Failed to load a cave painting', err))));
+  await Promise.all([
+    ...placements.map(async (p, i) => {
+      try {
+        const img = demo ? demoArt(i) : await loadArt(p.art.file);
+        hangArtwork(p.art, img, p.pos, p.rot, { hero: p.hero, parent: hallGroup }).userData.order = 2000 + i;
+      } catch (err) {
+        console.warn(`Failed to load ${p.art.file}`, err);
+      }
+    }),
+    // Byzantine pieces hang in the middle of each bay, in gold frames like icons
+    ...byzArt.map(async (art, i) => {
+      try {
+        const slot = byz.slots[i];
+        hangArtwork(art, await loadArt(art.file), slot.pos, slot.rot, { frameMaterial: iconFrameMat, artY: 1.9 }).userData.order = i;
+      } catch (err) {
+        console.warn(`Failed to load ${art.file}`, err);
+      }
+    }),
+    ...cavePlacements.map((hang) => hang().catch((err) => console.warn('Failed to load a cave painting', err))),
+  ]);
 }
 
 // Start in the lobby, facing the cave archway, with the kiosk ahead and the window to the right
@@ -2206,6 +2260,7 @@ renderer.setAnimationLoop(() => {
   }
   updateFloating(dt, clock.elapsedTime);
   caveUpdate?.(clock.elapsedTime);
+  byzUpdate?.(clock.elapsedTime);
   updateFlyers(dt);
   updateClipping();
   renderer.render(scene, camera);

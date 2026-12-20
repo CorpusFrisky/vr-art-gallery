@@ -16,7 +16,7 @@ export function addToMap(part) {
   for (const [k, v] of Object.entries(part)) museumMap[k].push(...v);
 }
 
-const FILL = { hall: '#dbe7ef', lobby: '#eee6d8', cave: '#cba57b', outside: '#d6e6bf' };
+const FILL = { hall: '#dbe7ef', lobby: '#eee6d8', cave: '#cba57b', outside: '#d6e6bf', byzantine: '#ecdcaa' };
 const INK = '#4a3f33';
 const GLASS = ['#e2372b', '#f0802a', '#f7c543', '#2a64d6', '#17a2b8', '#38ad5a', '#8a3fb0', '#d5468a'];
 
@@ -163,6 +163,13 @@ export function drawMap(canvas, { art = [], player = null, title = 'Museum map',
         break;
       }
       case 'rock': path(f.shape); ctx.fillStyle = 'rgba(90,70,52,0.55)'; ctx.fill(); break;
+      case 'dome': { // a starry dome overhead
+        path(f.shape); ctx.fillStyle = 'rgba(52,78,190,0.6)'; ctx.fill();
+        ctx.strokeStyle = 'rgba(201,154,62,0.9)'; ctx.lineWidth = 1.5 * px; ctx.stroke();
+        ctx.fillStyle = '#d9a63a'; ctx.beginPath(); ctx.arc(cx, cy, 3.5 * px, 0, Math.PI * 2); ctx.fill();
+        break;
+      }
+      case 'pier': path(f.shape); ctx.fillStyle = 'rgba(74,63,51,0.75)'; ctx.fill(); break;
       default: break;
     }
     if (f.label && f.kind !== 'outside') {
