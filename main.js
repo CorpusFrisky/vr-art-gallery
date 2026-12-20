@@ -221,15 +221,39 @@ function roseWindowArt(seed) {
 
 // Cream plaster with the glass pattern creeping and dripping down from the ceiling.
 // One tile = 6m wide, full wall height.
+// Dark wood paneling (walnut-toned vertical boards with rails), with the glass pattern still
+// creeping and dripping down from the top. One tile = 6m wide, full wall height (~170px per meter).
 function wallTexture() {
-  const W = 1024, H = 1280;
+  const W = 1024, H = 1280, PX = H / ROOM_H;
   const [c, ctx] = makeCanvas(W, H);
   const r = rng(99);
-  ctx.fillStyle = '#efe7d8';
-  ctx.fillRect(0, 0, W, H);
-  for (let k = 0; k < 5000; k++) {
-    ctx.fillStyle = `rgba(${r() < 0.5 ? '120,100,70' : '255,255,255'},${r() * 0.06})`;
-    ctx.fillRect(r() * W, r() * H, 2 + r() * 6, 2 + r() * 6);
+  const board = Math.round(0.22 * PX);
+  for (let x = 0; x < W; x += board) {
+    const l = 12 + r() * 6;
+    ctx.fillStyle = `hsl(${22 + r() * 6}, ${34 + r() * 10}%, ${l}%)`;
+    ctx.fillRect(x, 0, board, H);
+    for (let k = 0; k < 14; k++) { // grain
+      const gx = x + r() * board;
+      ctx.strokeStyle = r() < 0.6 ? `rgba(0,0,0,${0.15 + r() * 0.2})` : `rgba(190,130,80,${0.05 + r() * 0.08})`;
+      ctx.lineWidth = 0.6 + r() * 1.4;
+      ctx.beginPath();
+      ctx.moveTo(gx, 0);
+      for (let y = 0; y <= H; y += 80) ctx.lineTo(gx + Math.sin(y * 0.01 + k + x) * (1 + r() * 3), y);
+      ctx.stroke();
+    }
+    if (r() < 0.35) { // a knot
+      const kx = x + board * (0.3 + r() * 0.4), ky = r() * H;
+      ctx.strokeStyle = 'rgba(0,0,0,0.35)'; ctx.lineWidth = 1.2;
+      for (let q = 1; q <= 3; q++) { ctx.beginPath(); ctx.ellipse(kx, ky, q * 2.5, q * 6, 0, 0, Math.PI * 2); ctx.stroke(); }
+    }
+    ctx.fillStyle = 'rgba(0,0,0,0.55)'; // seam between boards
+    ctx.fillRect(x, 0, 2, H);
+  }
+  for (const yM of [1.0, 3.3]) { // rails: a chair rail and one under the upper windows
+    const y = H - yM * PX, h = 0.09 * PX;
+    ctx.fillStyle = '#3b2416'; ctx.fillRect(0, y - h / 2, W, h);
+    ctx.fillStyle = 'rgba(255,200,150,0.12)'; ctx.fillRect(0, y - h / 2, W, 2);
+    ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(0, y + h / 2 - 2, W, 2);
   }
   const warp = makeWarp(W, H, r, STYLE.swirl_distortion, { tile: true });
   const [glass, g] = makeCanvas(W, H);
@@ -262,7 +286,9 @@ function wallTexture() {
   }
   g.globalCompositeOperation = 'destination-in';
   g.drawImage(mask, 0, 0);
+  ctx.globalAlpha = 0.6;
   ctx.drawImage(glass, 0, 0);
+  ctx.globalAlpha = 1;
   return canvasTexture(c);
 }
 
@@ -848,7 +874,7 @@ function buildRoom(length, doorway = null) { // doorway: the connected room, if 
     t.wrapS = THREE.RepeatWrapping;
     t.repeat.set(w / 6, 1);
     t.needsUpdate = true;
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, ROOM_H), new THREE.MeshStandardMaterial({ map: t, roughness: 0.95 }));
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, ROOM_H), new THREE.MeshStandardMaterial({ map: t, roughness: 0.55 }));
     m.position.set(x, ROOM_H / 2, z); m.rotation.y = ry; stage.add(m);
   };
   wall(length, -ROOM_W / 2, cz, Math.PI / 2);
@@ -866,7 +892,7 @@ function buildRoom(length, doorway = null) { // doorway: the connected room, if 
     t.wrapS = THREE.RepeatWrapping;
     t.repeat.set(1 / 6, 1 / ROOM_H); // shape UVs are in meters
     t.needsUpdate = true;
-    const m = new THREE.Mesh(new THREE.ShapeGeometry(shape, 24), new THREE.MeshStandardMaterial({ map: t, roughness: 0.95, side: THREE.DoubleSide }));
+    const m = new THREE.Mesh(new THREE.ShapeGeometry(shape, 24), new THREE.MeshStandardMaterial({ map: t, roughness: 0.55, side: THREE.DoubleSide }));
     m.position.set(0, 0, zMax);
     m.rotation.y = Math.PI;
     stage.add(m);
