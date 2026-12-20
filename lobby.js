@@ -119,7 +119,7 @@ export function buildLobby(scene, { z0 = 0, hallName = 'The Hall', caveName = nu
   const { W, D, H, MEZZ_Y } = LOBBY;
   const x0 = -W / 2, x1 = W / 2, z1 = z0 + D, cz = z0 + D / 2;
   const obstacles = [], clickables = [];
-  const plaster = new THREE.MeshStandardMaterial({ color: 0xebe5da, emissive: 0x24221f, roughness: 0.95, side: THREE.DoubleSide });
+  const plaster = new THREE.MeshStandardMaterial({ color: 0xebe5da, emissive: 0x141311, roughness: 0.95, side: THREE.DoubleSide });
   const marble = new THREE.MeshStandardMaterial({ color: 0xffffff, map: marbleTexture(), roughness: 0.25 });
   marble.map.wrapS = marble.map.wrapT = THREE.RepeatWrapping;
   const darkMetal = new THREE.MeshStandardMaterial({ color: 0x2b2d30, roughness: 0.45, metalness: 0.5 });
@@ -136,7 +136,7 @@ export function buildLobby(scene, { z0 = 0, hallName = 'The Hall', caveName = nu
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(W, D), marble);
   floor.rotation.x = -Math.PI / 2;
   add(floor, 0, 0, cz);
-  const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(W, D), new THREE.MeshBasicMaterial({ color: 0xc6c1b8 }));
+  const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(W, D), new THREE.MeshBasicMaterial({ color: 0xa8a39b }));
   ceiling.rotation.x = Math.PI / 2;
   add(ceiling, 0, H, cz);
   for (let i = 0; i < 3; i++) for (let j = 0; j < 2; j++) { // recessed light panels

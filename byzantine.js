@@ -333,7 +333,7 @@ export function buildByzantine(scene, { z0 = 0, name = 'The Byzantine Room', art
   const basic = (map, opts = {}) => new THREE.MeshBasicMaterial({ map, side: THREE.DoubleSide, ...opts });
 
   const goldTex = goldWallTexture();
-  const goldMat = (w, h) => { const t = goldTex.clone(); t.repeat.set(w / 2, h / 2); t.needsUpdate = true; return basic(t, { color: 0xa69677 }); };
+  const goldMat = (w, h) => { const t = goldTex.clone(); t.repeat.set(w / 2, h / 2); t.needsUpdate = true; return basic(t, { color: 0x8c7e63 }); };
 
   // Floor: opus sectile, one roundel pattern per bay
   const ft = floorTexture(7); ft.repeat.set(1, bays);
@@ -354,7 +354,7 @@ export function buildByzantine(scene, { z0 = 0, name = 'The Byzantine Room', art
     const upper = new THREE.Mesh(new THREE.PlaneGeometry(L, H - marbleH), goldMat(L, H - marbleH));
     upper.rotation.y = ry; add(upper, sx * W / 2, (H + marbleH) / 2, cz);
     const it = inscriptionTexture(20 + sx); it.wrapS = THREE.RepeatWrapping; it.repeat.set(L / 9, 1);
-    const band = new THREE.Mesh(new THREE.PlaneGeometry(L, 0.45), basic(it, { side: THREE.FrontSide, color: 0xb9b0a0 }));
+    const band = new THREE.Mesh(new THREE.PlaneGeometry(L, 0.45), basic(it, { side: THREE.FrontSide, color: 0x9d9588 }));
     band.rotation.y = ry; add(band, sx * (W / 2 - 0.02), H - 0.6, cz);
   }
 
@@ -377,7 +377,7 @@ export function buildByzantine(scene, { z0 = 0, name = 'The Byzantine Room', art
   // The apse: a half-cylinder and a gold semi-dome
   const apseWall = new THREE.Mesh(new THREE.CylinderGeometry(APSE_R, APSE_R, APSE_SPRING, 40, 1, true, Math.PI / 2, Math.PI), goldMat(APSE_R * Math.PI, APSE_SPRING));
   add(apseWall, 0, APSE_SPRING / 2, zEnd);
-  const semi = new THREE.Mesh(new THREE.SphereGeometry(APSE_R, 40, 20, Math.PI, Math.PI, 0, Math.PI / 2), basic(domeTexture(99, { field: 'gold' }), { color: 0xa69677 }));
+  const semi = new THREE.Mesh(new THREE.SphereGeometry(APSE_R, 40, 20, Math.PI, Math.PI, 0, Math.PI / 2), basic(domeTexture(99, { field: 'gold' }), { color: 0x8c7e63 }));
   add(semi, 0, APSE_SPRING, zEnd);
 
   // Domes over each bay, with their glimmer
@@ -386,7 +386,7 @@ export function buildByzantine(scene, { z0 = 0, name = 'The Byzantine Room', art
     const bz = z0 - BAY * (k + 0.5);
     const geo = sailDome(W / 2 + 0.2, BAY / 2 + 0.05, DOME_H, r() * 6); // edges tucked just behind the walls
     const palette = DOME_PALETTES[k % DOME_PALETTES.length];
-    add(new THREE.Mesh(geo, basic(domeTexture(300 + k, { palette }), { color: 0xc4baa8, vertexColors: true })), 0, H, bz);
+    add(new THREE.Mesh(geo, basic(domeTexture(300 + k, { palette }), { color: 0xa69d8e, vertexColors: true })), 0, H, bz);
     const st = sparkle.clone(); st.needsUpdate = true;
     const glim = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: st, transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
     glim.scale.setScalar(0.995);
@@ -397,7 +397,7 @@ export function buildByzantine(scene, { z0 = 0, name = 'The Byzantine Room', art
   // Columns at the bay boundaries, mismatched, under a transverse arch of gold
   const stoneMats = [0x6e1f1f, 0x2f5a3a, 0x9a948a, 0x5a4a6a].map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.25, metalness: 0.05 }));
   const capMat = new THREE.MeshStandardMaterial({ color: 0xd4a43c, roughness: 0.35, metalness: 0.7 });
-  const archMat = basic(goldTex, { color: 0xae9a70 });
+  const archMat = basic(goldTex, { color: 0x94835e });
   const colH = 6.5;
   for (let k = 0; k <= bays; k++) {
     const z = Math.min(z0 - 0.45, Math.max(zEnd + 0.45, z0 - BAY * k));
@@ -432,10 +432,10 @@ export function buildByzantine(scene, { z0 = 0, name = 'The Byzantine Room', art
     for (const sx of [-1, 1]) {
       const shape = new THREE.Shape();
       shape.moveTo(-0.5, 0); shape.lineTo(-0.5, 1.9); shape.absarc(0, 1.9, 0.5, Math.PI, 0, true); shape.lineTo(0.5, 0); shape.lineTo(-0.5, 0);
-      const win = new THREE.Mesh(new THREE.ShapeGeometry(shape, 16), new THREE.MeshBasicMaterial({ color: 0xd8bc90, toneMapped: false }));
+      const win = new THREE.Mesh(new THREE.ShapeGeometry(shape, 16), new THREE.MeshBasicMaterial({ color: 0xbca47c, toneMapped: false }));
       win.rotation.y = sx < 0 ? Math.PI / 2 : -Math.PI / 2;
       add(win, sx * (W / 2 - 0.03), 4.6, bz);
-      const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glow, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0.4 }));
+      const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glow, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0.3 }));
       halo.scale.set(3.2, 3.2, 1);
       add(halo, sx * (W / 2 - 0.4), 5.8, bz);
     }

@@ -712,7 +712,7 @@ function windowDesign(spec, n) {
       const art = windowArt(spec, 1000 + i * 77 + spec.w * 13);
       art.material = new THREE.MeshBasicMaterial({
         map: art.full, transparent: true, alphaTest: 0.02, toneMapped: false,
-        color: spec.soft ? 0xb3ada3 : 0xd2cbbf, // (the glass beside the artwork is dimmer still)
+        color: spec.soft ? 0x99938a : 0xb6afa4, // (the glass beside the artwork is dimmer still)
       });
       art.patchMats = new Map();
       return art;
@@ -772,7 +772,7 @@ function addWindow(spec, base, rotationY, side) {
     if (!design.patchMats.has(sun)) {
       design.patchMats.set(sun, new THREE.MeshBasicMaterial({
         map: design.light, color: new THREE.Color(0xffffff).lerp(new THREE.Color(sun.color), 0.35),
-        transparent: true, opacity: 0.3, depthWrite: false, toneMapped: false, side: THREE.DoubleSide,
+        transparent: true, opacity: 0.25, depthWrite: false, toneMapped: false, side: THREE.DoubleSide,
         polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
       }));
     }
@@ -791,7 +791,7 @@ function addTable(x, z, i) {
   const top = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.08, 3.4), woodMat);
   top.position.y = 0.86;
   g.add(top);
-  tableGlass ||= [0, 1, 2].map((k) => new THREE.MeshBasicMaterial({ map: tableGlassTexture(500 + k), color: 0xc4bcae, toneMapped: false }));
+  tableGlass ||= [0, 1, 2].map((k) => new THREE.MeshBasicMaterial({ map: tableGlassTexture(500 + k), color: 0xa8a092, toneMapped: false }));
   const glass = new THREE.Mesh(new THREE.PlaneGeometry(1.36, 3.2), tableGlass[i % tableGlass.length]);
   glass.rotation.x = -Math.PI / 2;
   glass.position.y = 0.91;
@@ -909,9 +909,9 @@ function buildRoom(length, doorway = null) { // doorway: the connected room, if 
     }
   }
 
-  scene.add(new THREE.HemisphereLight(0xfff2dc, 0xcdb594, 1.5));
+  scene.add(new THREE.HemisphereLight(0xfff2dc, 0xcdb594, 1.1));
   for (const sun of SUNS) {
-    const light = new THREE.DirectionalLight(sun.color, 0.3);
+    const light = new THREE.DirectionalLight(sun.color, 0.22);
     light.position.copy(sun.dir).multiplyScalar(-20);
     scene.add(light);
   }
@@ -943,7 +943,7 @@ function buildRoom(length, doorway = null) { // doorway: the connected room, if 
   for (const x of [-3.2, 3.2]) addWindow(UPPER_WIDE, new THREE.Vector3(x, 0, zMin), 0, 0);
   const rose = new THREE.Mesh(
     new THREE.PlaneGeometry(2.3 * ROSE_SCALE, 2.3 * ROSE_SCALE),
-    new THREE.MeshBasicMaterial({ map: roseWindowArt(31337), color: 0xd2cbbf, transparent: true, alphaTest: 0.02, toneMapped: false })
+    new THREE.MeshBasicMaterial({ map: roseWindowArt(31337), color: 0xb6afa4, transparent: true, alphaTest: 0.02, toneMapped: false })
   );
   rose.position.set(0, 5.95, zMin + 0.015);
   stage.add(hideable(rose));
