@@ -1,5 +1,7 @@
 # VR Art Gallery
 
+**Live:** https://corpusfrisky.github.io/vr-art-gallery/ (to view it in VR, open this link in your headset's browser)
+
 A virtual gallery hall for your artwork. It works in a desktop browser, on a phone, and in VR headsets through WebXR (Quest, Vision Pro, and others). It's a static site with no build step and no dependencies, using three.js from a CDN.
 
 ## Add your art
