@@ -1623,10 +1623,12 @@ function openViewer(piece) {
   if (controls.isLocked) controls.unlock(); // free the mouse so Back can be clicked
 }
 
+// Leaving the detail view goes all the way back to the museum: the piece returns to its wall.
 function closeViewer() {
   if (!viewerOpen) return;
   viewerOpen = false;
   viewer.hidden = true;
+  release();
   resumePointer();
 }
 
@@ -1664,8 +1666,9 @@ let pinch = null, dragFrom = null, lastTap = 0;
 function applyZoom() {
   // Panning limits come from where the image actually sits (it isn't always centered in the
   // window, e.g. beside the About panel), so every edge can be brought to the screen edge.
-  // While zoomed, the whole window is the viewing area (the About panel fades away).
-  const m = 16, W = window.innerWidth, H = window.innerHeight;
+  // While zoomed, the whole stage is the viewing area (the About panel fades away).
+  const stage = viewerImg.parentElement; // the inset frame; its edges are the black border
+  const m = 0, W = stage.clientWidth, H = stage.clientHeight;
   const bw = viewerImg.offsetWidth, bh = viewerImg.offsetHeight;
   const cx = viewerImg.offsetLeft + bw / 2, cy = viewerImg.offsetTop + bh / 2; // unzoomed center
   const w = bw * zs, h = bh * zs;

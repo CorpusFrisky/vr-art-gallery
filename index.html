@@ -72,11 +72,14 @@
 
     /* Full-screen still view of a piece */
     #viewer { position: fixed; inset: 0; z-index: 30; background: #0d0c0b; display: grid; place-items: center;
-      overflow: hidden; touch-action: none; cursor: zoom-in; }
+      overflow: hidden; touch-action: none; cursor: zoom-in; user-select: none; -webkit-user-select: none; }
+    #viewer-about { user-select: text; -webkit-user-select: text; }
     #viewer.zoomed { cursor: grab; }
     #viewer.dragging { cursor: grabbing; }
     #viewer[hidden] { display: none; }
-    #viewer img { max-width: calc(100vw - 32px); max-height: calc(100vh - 120px); object-fit: contain;
+    /* The image lives in a stage inset from the window, so zooming keeps a black border */
+    #viewer-stage { position: absolute; inset: 64px 40px 64px; overflow: hidden; display: grid; place-items: center; }
+    #viewer-stage img { max-width: 100%; max-height: 100%; object-fit: contain;
       box-shadow: 0 12px 48px rgba(0,0,0,0.6); transform-origin: center center; will-change: transform;
       user-select: none; -webkit-user-drag: none; pointer-events: none; }
     #viewer-zoom { position: absolute; right: 14px; bottom: 14px; display: flex; gap: 6px; z-index: 1; }
@@ -91,8 +94,7 @@
       cursor: auto; box-shadow: 0 10px 30px rgba(0,0,0,0.4); }
     #viewer.show-about #viewer-about { display: block; transition: opacity 0.25s; }
     #viewer.show-about.zoomed #viewer-about { opacity: 0; pointer-events: none; } /* out of the way while zooming */
-    #viewer.show-about { padding-right: 384px; }
-    #viewer.show-about img { max-width: calc(100vw - 420px); }
+    #viewer.show-about #viewer-stage { padding-right: 350px; } /* room for the panel (it fades while zoomed) */
     #viewer.show-about #viewer-caption { display: none; }
     #viewer-caption span { display: inline-block; max-width: min(70vw, calc(100vw - 260px)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
     #viewer-about h3 { margin: 0 0 6px; font: 600 19px/1.3 Georgia, serif; }
@@ -102,8 +104,8 @@
     #viewer-about-toggle { position: absolute; z-index: 1; top: 14px; right: 14px; font-size: 14px; padding: 9px 14px; }
     @media (max-width: 900px) {
       #viewer-about { top: auto; left: 10px; right: 10px; bottom: 64px; width: auto; max-height: 45vh; }
-      #viewer.show-about { padding-right: 0; padding-bottom: 45vh; }
-      #viewer.show-about img { max-width: calc(100vw - 32px); max-height: calc(55vh - 80px); }
+      #viewer-stage { inset: 64px 12px 64px; }
+      #viewer.show-about #viewer-stage { padding-right: 0; padding-bottom: calc(45vh - 40px); }
     }
     #viewer-help { position: absolute; top: 20px; right: 130px; color: #b3aa9c; font-size: 12px; z-index: 1;
       background: rgba(13,12,11,0.7); padding: 5px 10px; border-radius: 999px; }
@@ -175,11 +177,11 @@
   </div>
   <div id="map-tip" hidden></div>
   <div id="viewer" hidden>
-    <button id="viewer-back">← Back</button>
+    <button id="viewer-back">← Back to museum</button>
     <button id="viewer-about-toggle" aria-label="About this piece">ⓘ About</button>
     <aside id="viewer-about"></aside>
     <div id="viewer-help">Scroll or pinch to zoom · drag to move · double-click to zoom in/out</div>
-    <img id="viewer-img" alt="" draggable="false" />
+    <div id="viewer-stage"><img id="viewer-img" alt="" draggable="false" /></div>
     <div id="viewer-caption"></div>
     <div id="viewer-zoom">
       <button id="zoom-out" aria-label="Zoom out">−</button>
