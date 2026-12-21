@@ -1853,6 +1853,8 @@ function viewDistance(size) {
   return Math.max(0.6, (size.h / 2) / Math.tan(v) / 0.8, (size.w / 2) / Math.tan(h) / 0.8);
 }
 
+const VR_HOLD_REACH = 0.75; // how far past the controller a held piece floats (m)
+const VR_HOLD_MIN = 1.2;    // and never nearer your eyes than this (m)
 const tPos = new THREE.Vector3(), tQuat = new THREE.Quaternion(), tmpQ = new THREE.Quaternion();
 const camPos = new THREE.Vector3(), center3 = new THREE.Vector3(), faceM = new THREE.Matrix4();
 function updateFloating(dt, time) {
@@ -1869,7 +1871,11 @@ function updateFloating(dt, time) {
       c.getWorldPosition(tPos);
       c.getWorldQuaternion(tQuat);
       scale = Math.min(1, 1.1 / Math.max(u.size.w + u.extra, u.size.h));
-      tPos.add(new THREE.Vector3((-u.extra / 2) * scale, 0.05, -0.3).applyQuaternion(tQuat));
+      tPos.add(new THREE.Vector3((-u.extra / 2) * scale, 0.05, -VR_HOLD_REACH).applyQuaternion(tQuat));
+      // Never closer than a comfortable viewing distance from your eyes
+      camera.getWorldPosition(camPos);
+      const away = tPos.clone().sub(camPos), dist = away.length();
+      if (dist < VR_HOLD_MIN) tPos.copy(camPos).addScaledVector(away.normalize(), VR_HOLD_MIN);
     } else if (u.state === 'held') {
       // Desktop/phone: holding still where you first looked at it, squarely facing you.
       // The picture + label pair is centered on that spot; the pair turns to face you if you move.
